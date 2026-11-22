@@ -1,0 +1,112 @@
+# Hypothesis Tests
+
+## Spike Definition
+
+A spike month is a training month where the year over year change in the real Henry Hub price is above the 90th percentile of all training months. Every other training month is a non spike month. The outcome is each state's year over year change in the real retail price six months later, so only months with a training outcome six months ahead are used. The year over year measure and the six month horizon are chosen in advance from intuition about how gas costs reach bills, and the time series section is where we check them.
+
+```{r}
+#| label: spike
+# Spike threshold from training months only
+spike_cut <- quantile(train$hh_yoy, 0.9, na.rm = TRUE)
+
+# Outcome is each sector's year over year change six months ahead
+h1 <- train %>%
+  mutate(spike = hh_yoy > spike_cut,
+         y_RES = lead(yoy(rprice_RES), 6),
+         y_COM = lead(yoy(rprice_COM), 6),
+         y_IND = lead(yoy(rprice_IND), 6)) %>%
+  filter(!is.na(hh_yoy))
+
+# Threshold, spike months, and how many separate runs they form
+c(cutoff = spike_cut, spike_months = sum(h1$spike), runs = sum(diff(c(0, h1$spike)) == 1))
+```
+
+## State Responses
+
+Monthly observations are not independent, because spike months come in runs and year over year windows overlap. To get independent observations, each state gives one value. For every state we take its average real price growth six months after spike months and six months after non spike months, using the same spike months for all states.
+
+```{r}
+#| label: state-data
+# Each state's year over year change six months ahead, training months only
+state_train <- dat %>%
+  filter(!holdout) %>%
+  arrange(state, month) %>%
+  group_by(state) %>%
+  mutate(y_RES = lead(yoy(rprice_RES), 6),
+         y_COM = lead(yoy(rprice_COM), 6),
+         y_IND = lead(yoy(rprice_IND), 6)) %>%
+  ungroup() %>%
+  left_join(select(h1, month, spike), by = "month")
+
+# Average growth after spike months and after non spike months, one row per state
+state_resp <- state_train %>%
+  group_by(state) %>%
+  summarise(spike_RES = mean(y_RES[spike], na.rm = TRUE),
+            other_RES = mean(y_RES[!spike], na.rm = TRUE),
+            spike_COM = mean(y_COM[spike], na.rm = TRUE),
+            other_COM = mean(y_COM[!spike], na.rm = TRUE),
+            spike_IND = mean(y_IND[spike], na.rm = TRUE),
+            other_IND = mean(y_IND[!spike], na.rm = TRUE))
+
+state_resp
+```
+
+## H1: Do Electricity Prices Rise Faster After Gas Spikes?
+
+Let $d_i$ be state $i$'s average growth after spike months minus its average growth after non spike months. $H_0: \mu_d = 0$ and $H_1: \mu_d > 0$, tested separately for each sector with a paired t test, paired by state.
+
+### Checking assumptions
+
+```{r}
+#| label: h1-state-qq
+# Normal QQ plots of the state differences
+par(mfrow = c(1, 3))
+for(s in c("RES", "COM", "IND")){
+  d <- state_resp[[paste0("spike_", s)]] - state_resp[[paste0("other_", s)]]
+  qqnorm(d, main = paste(s, "state differences"))
+  qqline(d)
+}
+par(mfrow = c(1, 1))
+```
+
+### Tests
+
+The paired t test needs the state differences to be roughly normal. The Wilcoxon signed rank test is the fallback if they are not. A bootstrap that resamples states gives a confidence interval for the mean difference without a normality assumption.
+
+```{r}
+#| label: h1-state-tests
+set.seed(123)
+
+# Bootstrap interval for the mean state difference
+boot_state <- function(d, reps = 10000){
+  means <- numeric(reps)
+  for(i in 1:reps){
+    means[i] <- mean(sample(d, length(d), replace = TRUE))
+  }
+  quantile(means, c(0.025, 0.975))
+}
+
+h1_state_test <- function(sector){
+  spike_mean <- state_resp[[paste0("spike_", sector)]]
+  other_mean <- state_resp[[paste0("other_", sector)]]
+  d <- spike_mean - other_mean
+  tt <- t.test(spike_mean, other_mean, paired = TRUE, alternative = "greater")
+  ci <- boot_state(d)
+  tibble(sector = sector,
+         n_states = length(d), n_positive = sum(d > 0),
+         mean_diff = mean(d), sd_diff = sd(d),
+         shapiro_p = shapiro.test(d)$p.value,
+         t = unname(tt$statistic), df = unname(tt$parameter), t_p = tt$p.value,
+         wilcoxon_p = wilcox.test(spike_mean, other_mean, paired = TRUE, alternative = "greater")$p.value,
+         boot_low = ci[1], boot_high = ci[2])
+}
+
+h1_state_results <- bind_rows(lapply(c("RES", "COM", "IND"), h1_state_test))
+h1_state_results
+```
+
+> **Assumptions.** The state differences show no strong departure from normal for commercial (Shapiro-Wilk p value $\approx 0.097$), but they do for residential ($\approx 0.034$) and industrial ($\approx 0.012$), where the QQ plot has a clear right tail. So the Wilcoxon signed rank test is the main test for residential and industrial, and the paired t test is the main test for commercial. Every state shares the same spike months, so the 50 differences are still linked through common gas shocks, which makes the p values somewhat too small.
+
+> **Result.** We reject $H_0$ in all three sectors. The average state difference in growth after a spike is $\approx 1.263$ percentage points for residential, $\approx 1.794$ for commercial and $\approx 4.393$ for industrial. The p values from the main test are $\approx 0.047$ for residential, $\approx 0.002$ for commercial and $\approx 6.943 \times 10^{-7}$ for industrial. The bootstrap 95% intervals for the mean difference, $(\approx 0.163,\ \approx 2.411)$, $(\approx 0.642,\ \approx 2.965)$ and $(\approx 2.891,\ \approx 5.929)$, all exclude 0.
+
+> **Takeaway.** Industrial prices respond most, as in the national monthly version in the appendix, but the p values are far larger and the residential and commercial effects are smaller than that version suggested. Residential is the weakest, with 28 of 50 states showing higher growth after spikes and the evidence only just below the 5% level.

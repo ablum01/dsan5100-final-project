@@ -1,0 +1,86 @@
+# Appendix
+
+## H1 on National Monthly Data
+
+This is the original design for H1, using the national monthly series. It treats each month as one observation. Spike months come in runs and year over year windows overlap, so ordinary p values look too small here. It is kept as a check, together with a moving block bootstrap that keeps that dependence.
+
+```{r}
+#| label: h1-qq
+# Normal QQ plots of the outcome in each group
+par(mfrow = c(2, 3))
+for(s in c("RES", "COM", "IND")){
+  y <- h1[[paste0("y_", s)]]
+  qqnorm(y[h1$spike], main = paste(s, "after spike"))
+  qqline(y[h1$spike])
+  qqnorm(y[!h1$spike], main = paste(s, "after non spike"))
+  qqline(y[!h1$spike])
+}
+```
+
+```{r}
+#| label: h1-tests
+set.seed(123)
+
+# Outcome and spike flag for one sector, months with an outcome only
+h1_data <- function(sector){
+  d <- tibble(y = h1[[paste0("y_", sector)]], spike = h1$spike)
+  filter(d, !is.na(y))
+}
+
+# Moving block bootstrap of the spike minus non spike difference in means
+block_boot <- function(d, block = 12, reps = 2000){
+  n <- nrow(d)
+  nblocks <- ceiling(n / block)
+  diffs <- rep(NA, reps)
+  for(i in 1:reps){
+    # Stack random blocks of consecutive months, then trim to n rows
+    idx <- c()
+    for(b in 1:nblocks){
+      start <- sample(1:(n - block + 1), 1)
+      idx <- c(idx, start:(start + block - 1))
+    }
+    idx <- idx[1:n]
+    boot <- d[idx, ]
+    diffs[i] <- mean(boot$y[boot$spike]) - mean(boot$y[!boot$spike])
+  }
+  quantile(diffs, c(0.025, 0.975), na.rm = TRUE)
+}
+
+h1_test <- function(sector){
+  d <- h1_data(sector)
+  ci <- block_boot(d)
+  tibble(sector = sector,
+         n_spike = sum(d$spike), n_other = sum(!d$spike),
+         mean_spike = mean(d$y[d$spike]), mean_other = mean(d$y[!d$spike]),
+         diff = mean_spike - mean_other,
+         shapiro_spike = shapiro.test(d$y[d$spike])$p.value,
+         shapiro_other = shapiro.test(d$y[!d$spike])$p.value,
+         welch_p = t.test(y ~ spike, data = d, alternative = "less")$p.value,
+         wilcoxon_p = wilcox.test(y ~ spike, data = d, alternative = "less")$p.value,
+         boot_low = ci[1], boot_high = ci[2])
+}
+
+h1_results <- bind_rows(lapply(c("RES", "COM", "IND"), h1_test))
+h1_results
+```
+
+The bootstrap interval should not depend much on the block length, so it is repeated with blocks of 6, 12 and 24 months.
+
+```{r}
+#| label: h1-block-check
+set.seed(123)
+
+h1_block <- NULL
+for(s in c("RES", "COM", "IND")){
+  d <- h1_data(s)
+  for(b in c(6, 12, 24)){
+    ci <- block_boot(d, block = b)
+    h1_block <- rbind(h1_block, data.frame(sector = s, block = b, low = unname(ci[1]), high = unname(ci[2])))
+  }
+}
+h1_block
+```
+
+> **Assumptions.** The spike groups are close to normal in the QQ plots, but all three non spike groups have a heavy right tail and fail the Shapiro-Wilk test, so the Wilcoxon rank sum test is reported next to Welch's t test. The 30 spike months form only 13 separate runs, so the effective sample is much smaller than the p values suggest.
+
+> **Result.** The national monthly version rejects $H_0$ in all three sectors. Real price growth six months after a spike is higher by $\approx 2.78023$ percentage points for residential, $\approx 2.58197$ for commercial and $\approx 5.08183$ for industrial. The Welch and Wilcoxon p values are all below 0.0001, and the block bootstrap intervals for the difference exclude 0 in every sector, also with blocks of 6, 12 and 24 months. The residential and commercial lower bounds are only $\approx 1.00129$ and $\approx 0.99928$, so those two effects are less certain than the p values alone imply.
