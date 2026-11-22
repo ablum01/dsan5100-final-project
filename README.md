@@ -6,8 +6,16 @@ Team: Anand Blum, Petra Chuenarrom, Marco Da Santos Manziano, Michael Taglia
 
 ## Run it
 
-1. Use the R and Quarto setup from class (`tidyverse` and `plotly` are already part of it). Two extra packages are needed: `install.packages(c("tseries", "seasonal"))`. `tseries` runs the ADF and KPSS tests, and `seasonal` runs the X-11 decomposition (it installs the X-13 program it needs).
-2. Render: `quarto render gas_electricity_project.qmd`
+1. Install R and [Quarto](https://quarto.org/docs/get-started/).
+2. Install the R packages listed in `requirements.txt`. Run this in R from the project folder:
+   ```r
+   pkgs <- readLines("requirements.txt")
+   install.packages(pkgs[!grepl("^#|^$", pkgs)])
+   ```
+   `tseries` runs the ADF and KPSS tests, and `seasonal` runs the X-11 decomposition (it installs the X-13 program it needs).
+3. Render from the project folder: `quarto render gas_electricity_project.qmd`
+
+If rendering fails with a "file not found" error, check that the terminal is in the project folder, since data paths like `data/raw/` are relative.
 
 The data is cached in `data/raw/`, so no API key is needed to render.
 
@@ -20,6 +28,8 @@ To refresh the data, delete everything in `data/raw/` and render again. Retail p
 - `sections/02_eda.qmd`: general exploratory analysis and findings
 - `sections/03_hypothesis.qmd`: spike definition, state responses and H1
 - `sections/04_timeseries.qmd`: series specific EDA (X-11 decomposition, ACF, lag plots) and stationarity tests
+- `sections/06_bootstrap.qmd`: bootstrap comparing high and low natural gas share states
 - `sections/05_appendix.qmd`: H1 on the national monthly data, kept as a check
+- `requirements.txt`: R packages to install before rendering
 - `data/`: cached raw pulls and the joined monthly dataset
 - `proposal/`: the submitted proposal
