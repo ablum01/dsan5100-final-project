@@ -1,0 +1,20 @@
+# R packages needed to render gas_electricity_project.qmd
+# This is an R project, so these are installed from inside R, not with pip.
+# Install them all at once:
+#   install.packages(readLines("requirements.txt")[!grepl("^#|^$", readLines("requirements.txt"))])
+#
+# Tested with R 4.6.1 and Quarto 1.10.18. Versions used are in parentheses and are not required exactly.
+# Quarto itself is a separate install: https://quarto.org/docs/get-started/
+
+tidyverse
+jsonlite
+plotly
+tseries
+seasonal
+httr
+readxl
+knitr
+rmarkdown
+
+# Versions tested: tidyverse 2.0.0, jsonlite 2.0.0, plotly 4.12.1, tseries 0.10.63,
+# seasonal 1.11.0, httr 1.4.9, readxl 1.5.0, knitr 1.52, rmarkdown 2.32
