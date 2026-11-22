@@ -19,4 +19,6 @@ execute:
 
 {{< include sections/04_timeseries.qmd >}}
 
+{{< include sections/06_bootstrap.qmd >}}
+
 {{< include sections/05_appendix.qmd >}}

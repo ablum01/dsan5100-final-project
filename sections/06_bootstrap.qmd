@@ -1,0 +1,72 @@
+# Bootstrap: High vs Low Gas-Share States
+
+Section 3 found that retail prices grow faster after gas spikes. Here we ask whether that response is larger in states that generate more of their electricity from natural gas. Each state's response is its average growth six months after spike months minus its average growth after non spike months, as in Section 3. States are split at the median training-period gas share, and we bootstrap the difference in average response (high minus low) by resampling states with replacement within each group 10,000 times.
+
+```{r}
+#| label: boot-gas-share
+gen <- read.csv("data/raw/generation.csv")
+train_months <- substr(as.character(h1$month), 1, 7)
+gen <- gen[gen$period %in% train_months, ]
+
+gas_rows <- gen[gen$fueltypeid == "NG", ]
+total_rows <- gen[gen$fueltypeid == "ALL", ]
+
+gas_gen <- aggregate(generation ~ location, data = gas_rows, FUN = sum)
+total_gen <- aggregate(generation ~ location, data = total_rows, FUN = sum)
+
+gas <- data.frame(state = gas_gen$location,
+                  gas_share = gas_gen$generation / total_gen$generation)
+```
+
+```{r}
+#| label: boot-groups
+boot_df <- merge(state_resp, gas, by = "state")
+
+boot_df$resp_RES <- boot_df$spike_RES - boot_df$other_RES
+boot_df$resp_COM <- boot_df$spike_COM - boot_df$other_COM
+boot_df$resp_IND <- boot_df$spike_IND - boot_df$other_IND
+
+cutoff <- median(boot_df$gas_share)
+high_states <- boot_df[boot_df$gas_share >= cutoff, ]
+low_states <- boot_df[boot_df$gas_share < cutoff, ]
+
+nrow(high_states)
+nrow(low_states)
+```
+
+```{r}
+#| label: boot-ci
+set.seed(5100)
+
+boot_diff <- function(high, low){
+  diffs <- numeric(10000)
+  for(i in 1:10000){
+    high_sample <- sample(high, replace = TRUE)
+    low_sample <- sample(low, replace = TRUE)
+    diffs[i] <- mean(high_sample) - mean(low_sample)
+  }
+  quantile(diffs, c(0.025, 0.975))
+}
+
+ci_RES <- boot_diff(high_states$resp_RES, low_states$resp_RES)
+ci_COM <- boot_diff(high_states$resp_COM, low_states$resp_COM)
+ci_IND <- boot_diff(high_states$resp_IND, low_states$resp_IND)
+
+boot_gas_results <- data.frame(
+  sector = c("RES", "COM", "IND"),
+  mean_high = c(mean(high_states$resp_RES), mean(high_states$resp_COM), mean(high_states$resp_IND)),
+  mean_low = c(mean(low_states$resp_RES), mean(low_states$resp_COM), mean(low_states$resp_IND)),
+  diff = c(mean(high_states$resp_RES) - mean(low_states$resp_RES),
+           mean(high_states$resp_COM) - mean(low_states$resp_COM),
+           mean(high_states$resp_IND) - mean(low_states$resp_IND)),
+  boot_low = c(ci_RES[1], ci_COM[1], ci_IND[1]),
+  boot_high = c(ci_RES[2], ci_COM[2], ci_IND[2])
+)
+boot_gas_results
+```
+
+> **Result.** High gas-share states respond more strongly to gas spikes in all three sectors. Their average response is $\approx 3.449$ percentage points for residential, $\approx 4.043$ for commercial and $\approx 6.913$ for industrial, compared with $\approx -0.923$, $\approx -0.455$ and $\approx 1.873$ for low gas-share states. The differences, $\approx 4.372$, $\approx 4.498$ and $\approx 5.040$, have bootstrap 95% intervals of $(\approx 2.488,\ \approx 6.259)$, $(\approx 2.423,\ \approx 6.491)$ and $(\approx 2.298,\ \approx 7.718)$, all excluding 0.
+
+> **Takeaway.** The spike effect in Section 3 comes mostly from high gas-share states. Low gas-share states show essentially no residential or commercial response, and a much smaller industrial one.
+
+> **Caveat.** As in Section 3, every state shares the same spike months, so the states are not fully independent, and the intervals are likely somewhat too narrow. The median split is our choice; other cutoffs could give different numbers.
