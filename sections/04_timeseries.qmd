@@ -72,7 +72,7 @@ lag.plot(res_ts, lags = 12, do.lines = FALSE, main = "Residential Price Lag Plot
 lag.plot(hh_ts, lags = 12, do.lines = FALSE, main = "Henry Hub Price Lag Plots")
 ```
 
-> **Reading the plots.** The residential ACF decays slowly and rises again at multiples of 12 months, and the lag plots tighten again at lag 12, so the series has a strong yearly cycle on top of its trend. The Henry Hub ACF decays slowly with no yearly cycle, which points to a persistent series that drifts. Its lag plots agree: they are tightest at lag 1 and spread out steadily at longer lags, with no tightening at lag 12.
+> **Reading the plots.** The residential ACF decays slowly and rises again at multiples of 12 months, and the lag plots tighten again at lag 12, so the series has a strong yearly cycle on top of its trend. The Henry Hub ACF decays slowly with no yearly cycle, which points to a persistent series that drifts. Its lag plots agree: they are tightest at lag 1, spread out over the first several lags and then stay about equally spread, with no tightening at lag 12.
 
 ## Stationarity Tests
 
