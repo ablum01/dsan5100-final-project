@@ -1,0 +1,21 @@
+column,type,units,description,source
+state,text,two letter code,"State abbreviation, 50 states only (DC, census divisions and the US total dropped)",EIA retail sales
+month,date,YYYY-MM-01,"First day of the month, January 2001 to August 2026",All sources
+price_COM,number,cents per kWh,"Commercial retail electricity price, nominal",EIA retail sales API
+price_IND,number,cents per kWh,"Industrial retail electricity price, nominal",EIA retail sales API
+price_RES,number,cents per kWh,"Residential retail electricity price, nominal (Alaska missing August and September 2016)",EIA retail sales API
+gen_total,number,thousand MWh,"Net generation from all fuels, all sectors combined",EIA electric power operational data API
+gen_gas,number,thousand MWh,"Net generation from natural gas, all sectors combined; missing values set to 0",EIA electric power operational data API
+hh_price,number,dollars per million BTU,"Henry Hub natural gas spot price, nominal; same value for every state in a month",EIA Henry Hub spreadsheet (RNGWHHDm)
+cpi,number,index (1982-84 = 100),"CPI for all urban consumers, all items, not seasonally adjusted; October 2025 filled by interpolation",BLS public API (CUUR0000SA0)
+cpi_idx,number,ratio,CPI divided by its 2025 average (2025 average = 1),Derived
+hh_real,number,2025 dollars per million BTU,Henry Hub price divided by cpi_idx,Derived
+hh_yoy,number,percent,"Year over year percent change in hh_real; missing for the first 12 months",Derived
+gas_share,number,proportion (0 to 1),gen_gas divided by gen_total for the state and month,Derived
+rprice_RES,number,2025 cents per kWh,price_RES divided by cpi_idx,Derived
+rprice_COM,number,2025 cents per kWh,price_COM divided by cpi_idx,Derived
+rprice_IND,number,2025 cents per kWh,price_IND divided by cpi_idx,Derived
+holdout,logical,TRUE/FALSE,"TRUE for the last 12 months (September 2025 to August 2026), the forecast test set",Derived
+out_RES,logical,TRUE/FALSE,"TRUE when the nominal residential price jumps more than 20 percent in a month and reverses more than 20 percent the next month; flagged values are kept",Derived
+out_COM,logical,TRUE/FALSE,Same outlier flag for the nominal commercial price,Derived
+out_IND,logical,TRUE/FALSE,Same outlier flag for the nominal industrial price,Derived
