@@ -4,18 +4,9 @@ Section 3 found that retail prices grow faster after gas spikes. Here we ask whe
 
 ```{r}
 #| label: boot-gas-share
-gen <- read.csv("data/raw/generation.csv")
-train_months <- substr(as.character(h1$month), 1, 7)
-gen <- gen[gen$period %in% train_months, ]
-
-gas_rows <- gen[gen$fueltypeid == "NG", ]
-total_rows <- gen[gen$fueltypeid == "ALL", ]
-
-gas_gen <- aggregate(generation ~ location, data = gas_rows, FUN = sum)
-total_gen <- aggregate(generation ~ location, data = total_rows, FUN = sum)
-
-gas <- data.frame(state = gas_gen$location,
-                  gas_share = gas_gen$generation / total_gen$generation)
+# Same training months gas share as H2
+gas <- data.frame(state = gas_groups$state,
+                  gas_share = gas_groups$gas_share)
 ```
 
 ```{r}
