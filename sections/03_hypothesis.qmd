@@ -113,7 +113,7 @@ h1_state_results
 
 ## H2: Do States That Rely More on Natural Gas Respond More Strongly?
 
-For each state, gas share is its total natural gas generation divided by its total generation from 2001 to 2025. We rank the states by gas share and split them into three groups of about equal size (17, 17 and 16 states): low, middle and high.
+For each state, gas share is its total natural gas generation divided by its total generation over the training months (January 2001 to August 2025), the same window as the responses. We rank the states by gas share and split them into three groups of about equal size (17, 17 and 16 states): low, middle and high.
 
 A state's response is the difference between its average residential price growth after spike months and its average residential price growth after non spike months, using the spike definition and six month lag from H1. This gives one response value per state.
 
@@ -121,9 +121,9 @@ $H_0: \mu_{low} = \mu_{middle} = \mu_{high}$ and $H_1$: at least one group's mea
 
 ```{r}
 #| label: gas-groups
-# Gas share of total generation by state, 2001 to 2025
+# Gas share of total generation by state, training months only
 gas_groups <- dat %>%
-  filter(format(month, "%Y") <= "2025") %>%
+  filter(!holdout) %>%
   group_by(state) %>%
   summarise(gas_share = sum(gen_gas, na.rm = TRUE) / sum(gen_total, na.rm = TRUE)) %>%
   mutate(gas_group = factor(ntile(gas_share, 3), levels = 1:3, labels = c("low", "middle", "high")))
@@ -168,37 +168,31 @@ qqline(residuals(h2_fit))
 c(shapiro_p = shapiro.test(residuals(h2_fit))$p.value,
   levene_p = car::leveneTest(resp_RES ~ gas_group, data = state_groups)$`Pr(>F)`[1])
 
-# Largest standardized residuals, and Shapiro-Wilk without the two largest
+# Largest standardized residuals
 state_groups %>%
   mutate(std_resid = residuals(h2_fit) / sd(residuals(h2_fit))) %>%
   select(state, gas_group, std_resid) %>%
   slice_max(abs(std_resid), n = 4)
-
-h2_fit_trim <- aov(resp_RES ~ gas_group, data = filter(state_groups, !state %in% c("NH", "HI")))
-shapiro.test(residuals(h2_fit_trim))$p.value
 ```
 
 ### Tests
 
-The one way ANOVA with Tukey's HSD is the main analysis. The Kruskal-Wallis test with Dunn's test (Holm adjusted) and an ANOVA without New Hampshire and Hawaii are robustness checks.
+Normality fails (see below), so as planned the Kruskal-Wallis test with Dunn's test (Holm adjusted) is the main analysis. The one way ANOVA with Tukey's HSD is kept as a check.
 
 ```{r}
 #| label: h2-tests
-# One way ANOVA and Tukey HSD
-summary(h2_fit)
-TukeyHSD(h2_fit)
-
-# Kruskal-Wallis and Dunn's test
+# Kruskal-Wallis and Dunn's test (main)
 kruskal.test(resp_RES ~ gas_group, data = state_groups)
 rstatix::dunn_test(state_groups, resp_RES ~ gas_group, p.adjust.method = "holm")
 
-# ANOVA without New Hampshire and Hawaii
-summary(h2_fit_trim)
+# One way ANOVA and Tukey HSD (check)
+summary(h2_fit)
+TukeyHSD(h2_fit)
 ```
 
-> **Assumptions.** Levene's test shows no evidence of unequal variances (p value $\approx 0.788$). Shapiro-Wilk rejects normality (p value $\approx 0.005$), but the QQ plot is close to the line except for two points in the upper tail, New Hampshire ($\approx 3.6$ standard deviations) and Hawaii ($\approx 2.7$). Without those two states the residuals show no departure from normal (Shapiro-Wilk p value $\approx 0.542$). ANOVA is robust to this kind of mild non-normality when group sizes are nearly equal (17, 17 and 16) and variances are equal, so we keep it as the main test and use Kruskal-Wallis as a check.
+> **Assumptions.** Levene's test shows no evidence of unequal variances (p value $\approx 0.788$). Shapiro-Wilk rejects normality of the ANOVA residuals (p value $\approx 0.005$). The QQ plot is close to the line except for two points in the upper tail, New Hampshire ($\approx 3.6$ standard deviations) and Hawaii ($\approx 2.7$). Following the plan, Kruskal-Wallis is the main test, since it compares ranks and does not need normal residuals.
 
-> **Result.** We reject $H_0$. The mean residential response is $\approx -1.116$ percentage points in the low gas group, $\approx 0.686$ in the middle group and $\approx 4.405$ in the high group. The ANOVA gives $F \approx 10.98$ with a p value of $\approx 1.22 \times 10^{-4}$. Tukey's HSD finds that the high group differs from both the low group (p value $\approx 9.1 \times 10^{-5}$) and the middle group ($\approx 0.009$), while low and middle do not differ ($\approx 0.287$). The checks agree. The Kruskal-Wallis p value is $\approx 1.854 \times 10^{-4}$, Dunn's test gives the same pattern ($\approx 1.41 \times 10^{-4}$, $\approx 0.011$ and $\approx 0.188$), and the ANOVA without New Hampshire and Hawaii is even stronger (p value $\approx 1.34 \times 10^{-7}$), so the two outliers are not driving the result.
+> **Result.** We reject $H_0$. The mean residential response is $\approx -1.116$ percentage points in the low gas group, $\approx 0.686$ in the middle group and $\approx 4.405$ in the high group. The Kruskal-Wallis p value is $\approx 1.854 \times 10^{-4}$. Dunn's test (Holm adjusted) finds that the high group differs from both the low group (p value $\approx 1.41 \times 10^{-4}$) and the middle group ($\approx 0.011$), while low and middle do not differ ($\approx 0.188$). The ANOVA check agrees, with $F \approx 10.98$ (p value $\approx 1.22 \times 10^{-4}$), and Tukey's HSD gives the same pattern ($\approx 9.1 \times 10^{-5}$, $\approx 0.009$ and $\approx 0.287$).
 
 > **Takeaway.** The weak national residential effect in H1 hides a clear split. States that generate a large share of their power from gas pass spikes through to residential bills, and low gas states show essentially no response. As in H1, all states share the same spike months, so the p values are somewhat too small.
 
