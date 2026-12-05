@@ -12,7 +12,7 @@ Team: Anand Blum, Petra Chuenarrom, Marco Da Santos Manziano, Michael Taglia
    pkgs <- readLines("requirements.txt")
    install.packages(pkgs[!grepl("^#|^$", pkgs)])
    ```
-   `tseries` runs the ADF and KPSS tests, and `seasonal` runs the X-11 decomposition (it installs the X-13 program it needs).
+   `tseries` runs the ADF and KPSS tests, `forecast` fits the ARIMA models and forecasts, and `astsa` runs the `sarima()` diagnostics.
 3. Render from the project folder: `quarto render gas_electricity_project.qmd`
 
 If rendering fails with a "file not found" error, check that the terminal is in the project folder, since data paths like `data/raw/` are relative.
@@ -27,7 +27,7 @@ To refresh the data, delete everything in `data/raw/` and render again. Retail p
 - `sections/01_data.qmd`: data pull, cleaning, inflation adjustment, join
 - `sections/02_eda.qmd`: general exploratory analysis and findings
 - `sections/03_hypothesis.qmd`: spike definition, state responses and H1
-- `sections/04_timeseries.qmd`: series specific EDA (X-11 decomposition, ACF, lag plots) and stationarity tests
+- `sections/04_timeseries.qmd`: time series EDA, regression on Henry Hub with SARIMA errors, benchmark comparison and a 24 month forecast
 - `sections/06_bootstrap.qmd`: bootstrap comparing high and low natural gas share states
 - `sections/05_appendix.qmd`: H1 on the national monthly data, kept as a check
 - `requirements.txt`: R packages to install before rendering

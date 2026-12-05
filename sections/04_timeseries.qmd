@@ -1,96 +1,423 @@
 # Time Series Analysis
 
-## Series Specific EDA
+This section models the US average residential electricity price in 2025 dollars, using every month from January 2001 to August 2026. The model is a regression on the Henry Hub price with SARIMA errors. Part 1 fits a linear regression, models what it leaves over with a seasonal ARIMA (SARIMA), and combines the two. Part 2 forecasts Henry Hub with its own ARIMA model and plugs that forecast into the combined model to forecast the residential price.
 
-### X-11 Decomposition
-
-X-11 splits each series into a trend, a seasonal part and an irregular part, and unlike classical decomposition it lets the seasonal pattern change over time. It picks an additive or multiplicative form for each series, which is shown below.
+The hypothesis tests found that residential prices grow faster about six months after gas price spikes, so the regressor is the Henry Hub price six months earlier.
 
 ```{r}
-#| label: x11
-res_ts <- ts(train$rprice_RES, start = c(2001, 1), frequency = 12)
-hh_ts <- ts(train$hh_real, start = c(2001, 1), frequency = 12)
+#| label: ts-setup
+library(forecast)
+library(astsa)
 
-x11_res <- seas(res_ts, x11 = "")
-x11_hh <- seas(hh_ts, x11 = "")
+# Full monthly series, January 2001 to August 2026
+res_all <- ts(us$rprice_RES, start = c(2001, 1), frequency = 12)
+hh_all <- ts(us$hh_real, start = c(2001, 1), frequency = 12)
 
-# form chosen for each series, none is additive and log is multiplicative
-transformfunction(x11_res)
-transformfunction(x11_hh)
+# Henry Hub six months earlier, aligned with the residential price (starts July 2001)
+df.ts <- ts.intersect(res = res_all, hh_lag6 = stats::lag(hh_all, -6))
+
+y <- df.ts[, "res"]               # dependent variable
+x <- df.ts[, "hh_lag6"]           # independent variable
+xreg <- cbind(hh_lag6 = x)        # external regressor matrix
+
+c(months = length(y), start = paste(start(y), collapse = "-"), end = paste(end(y), collapse = "-"))
+```
+
+## Series EDA
+
+### The series and the events behind it
+
+```{r}
+#| label: ts-plotly
+# Interactive plot of the residential and Henry Hub prices with real world events shaded
+ts_events <- tibble(
+  start = as.Date(c("2005-08-01", "2008-01-01", "2009-06-01", "2020-03-01", "2021-02-01", "2022-02-01")),
+  end = as.Date(c("2005-10-01", "2008-12-01", "2012-04-01", "2020-06-01", "2021-03-01", "2022-12-01")),
+  label = c("Hurricane Katrina", "2008 gas peak and financial crisis", "Shale gas boom",
+            "COVID lockdowns", "Winter Storm Uri", "Ukraine war and inflation surge"))
+
+shapes <- lapply(seq_len(nrow(ts_events)), function(i){
+  list(type = "rect", xref = "x", yref = "paper", x0 = ts_events$start[i], x1 = ts_events$end[i],
+       y0 = 0, y1 = 1, fillcolor = "grey", opacity = 0.2, line = list(width = 0))
+})
+
+annotations <- lapply(seq_len(nrow(ts_events)), function(i){
+  list(x = ts_events$start[i], y = 1, xref = "x", yref = "paper", text = ts_events$label[i],
+       showarrow = FALSE, textangle = -90, xanchor = "right", yanchor = "top", font = list(size = 10))
+})
+
+plot_ly(us, x = ~month) %>%
+  add_lines(y = ~rprice_RES, name = "Residential price (left)",
+            hovertemplate = "%{x|%b %Y}: %{y:.2f} cents per kWh<extra></extra>") %>%
+  add_lines(y = ~zoo::rollmean(rprice_RES, 12, fill = NA, align = "right"), name = "Residential, 12 month average",
+            line = list(dash = "dot"), hoverinfo = "skip") %>%
+  add_lines(y = ~hh_real, name = "Henry Hub (right)", yaxis = "y2", opacity = 0.5,
+            hovertemplate = "%{x|%b %Y}: $%{y:.2f} per million BTU<extra></extra>") %>%
+  layout(title = "US Residential Electricity Price and Henry Hub, 2025 Dollars",
+         xaxis = list(title = "Month"),
+         yaxis = list(title = "Residential, cents per kWh"),
+         yaxis2 = list(title = "Henry Hub, dollars per million BTU", overlaying = "y", side = "right",
+                       showgrid = FALSE),
+         shapes = shapes, annotations = annotations,
+         legend = list(orientation = "h", y = -0.15),
+         margin = list(r = 70))
+```
+
+> **Patterns.** The real residential price ranges from $\approx 14.11$ to $\approx 18.24$ cents per kWh. It climbs from about 15 cents in 2002 to a peak near 17.3 in 2009. That rise follows the gas price run up through Hurricane Katrina and the 2008 peak, arriving with a delay because utility rates are reset slowly. During the shale gas boom, Henry Hub falls to a fraction of its 2008 level, and the residential price drifts down to about 16.3 cents by 2020 and 2021. After the Ukraine war gas spike and the 2022 inflation surge, it rises again, and it reaches new highs in 2025 and 2026 ($\approx 18.24$ in April 2026) even though gas is cheap again. That last rise is not explained by gas. On top of the trend there is a strong and regular yearly cycle, high in summer and low in winter, and its size stays about the same throughout. Unusual months stand out mostly in Henry Hub (Katrina in late 2005, Winter Storm Uri in February 2021, a cold snap in January 2026), and they barely show in the residential price.
+
+### Classical decomposition
+
+The swing within a year looks about the same size at every price level, so we use an additive decomposition: observed = trend + seasonal + remainder.
+
+```{r}
+#| label: ts-decompose
+res_decomp <- decompose(res_all, type = "additive")
+autoplot(res_decomp) +
+  labs(title = "Classical Decomposition of the Residential Price", x = "Year") +
+  theme_minimal()
+
+# Seasonal effect by calendar month, in cents per kWh
+round(setNames(res_decomp$figure, month.abb), 3)
+
+# Share of the variance of the detrended series explained by the seasonal part
+detrended <- res_all - res_decomp$trend
+c(seasonal_share = 1 - var(res_decomp$random, na.rm = TRUE) / var(detrended, na.rm = TRUE),
+  remainder_sd = sd(res_decomp$random, na.rm = TRUE))
+```
+
+> **Components.** The trend matches the plot above: it rises from $\approx 15.2$ cents in 2002 to $\approx 17.2$ in 2009, eases to $\approx 16.3$ by 2021, and climbs to $\approx 17.7$ in 2026. The seasonal component is large and regular, from $\approx -0.73$ cents in January to $\approx +0.45$ in August, a swing of more than one cent, with prices above average from April to October. It explains $\approx 75\%$ of the variance left after the trend is removed. The remainder has a standard deviation of $\approx 0.23$ cents and is mostly noise. It shows some runs, a sign that the fixed seasonal pattern of classical decomposition does not fit every year exactly.
+
+### Lag plots and ACF
+
+```{r}
+#| label: ts-lag
+gglagplot(res_all, lags = 12, do.lines = FALSE) +
+  labs(title = "Lag Plots of the Residential Price") +
+  theme_minimal()
 ```
 
 ```{r}
-#| label: x11-res-plot
-par(mfrow = c(4, 1), mar = c(2, 4, 2, 1))
+#| label: ts-acf-level
+ggAcf(res_all, lag.max = 48) +
+  labs(title = "ACF of the Residential Price") +
+  theme_minimal()
+```
 
-plot(res_ts, main = "Residential Price, Observed", ylab = "")
-plot(series(x11_res, "d12"), main = "Trend", ylab = "")
-plot(series(x11_res, "d10"), main = "Seasonal", ylab = "")
-plot(series(x11_res, "d13"), main = "Irregular", ylab = "")
+> **Reading the plots.** Every lag plot shows a tight positive line, so the price is strongly related to its own recent past. The points are tightest at lag 1 and again at lag 12, where they lie close to the diagonal, while lags 5 to 7 are the most spread out. That is the yearly cycle: a month resembles the same month last year more than the month half a year away. The ACF tells the same story. It starts at $\approx 0.90$ at lag 1, dips to $\approx 0.34$ at lag 6, rises back to $\approx 0.76$ at lag 12, and then fades slowly ($\approx 0.60$ at lag 24 and $\approx 0.22$ at lag 48). Slow decay plus peaks every 12 months mean a persistent level and seasonality, so the series in levels does not look stationary.
 
-par(mfrow = c(1, 1))
+### Augmented Dickey-Fuller test
+
+The null of the ADF test is a unit root (non stationary), so a small p value points to stationarity.
+
+```{r}
+#| label: ts-adf
+adf.test(res_all)
+```
+
+> **ADF versus the ACF.** The ADF p value is $\approx 0.024$, so at the 5% level the test rejects a unit root and calls the series stationary. The ACF disagrees, because its slow decay and repeated yearly peaks are typical of a non stationary series. The two are not really in conflict. The ADF test here allows a linear trend, and it only checks for a unit root at lag 1, not for the yearly pattern, so it can call a series with strong seasonality stationary. This is why we look at seasonal differencing below and do not rely on ADF alone.
+
+### Is a log transformation needed?
+
+A log helps when the spread of the series grows with its level. We compare the first differences of the price and of its log, and their standard deviation over five year blocks.
+
+```{r}
+#| label: ts-log
+diff_raw <- diff(res_all)
+diff_log <- diff(log(res_all))
+
+autoplot(cbind("Differenced price" = diff_raw, "Differenced log price" = diff_log), facets = TRUE) +
+  labs(title = "First Differences Before and After a Log Transformation", x = "Year", y = "") +
+  theme_minimal()
+
+# Standard deviation of each differenced series by five year block
+block <- floor(time(diff_raw) / 5) * 5
+round(rbind(raw = tapply(diff_raw, block, sd), log = tapply(diff_log, block, sd)), 4)
+
+# Box-Cox lambda: 0 means a log, 1 means no transformation
+BoxCox.lambda(res_all)
+```
+
+> **Decision.** No log is needed. The two differenced series look the same apart from the scale. The standard deviation of the raw differences stays between $\approx 0.32$ and $\approx 0.37$ cents in every five year block, so the spread does not grow with the price, and the log version is just as flat. The Box-Cox $\lambda$ is $\approx 2$, far from the 0 that would call for a log. The models below use the price in cents.
+
+## Part 1: Linear Regression and SARIMA Errors
+
+### Step 1: Linear regression and its residuals
+
+```{r}
+#| label: ts-step1
+fit.reg <- lm(y ~ x)
+summary(fit.reg)
+
+res.fit <- ts(residuals(fit.reg), start = start(y), frequency = 12)
+ggtsdisplay(res.fit, lag.max = 48, main = "Regression residuals")
+```
+
+> **Regression.** Henry Hub six months earlier explains almost none of the residential price on its own ($R^2 \approx 0.019$). Its coefficient is small and negative ($\approx -0.031$, p value $\approx 0.016$), but this regression treats the months as independent. The residuals keep the yearly cycle and decay slowly in the ACF, so they are strongly autocorrelated, and the ordinary standard errors and p values cannot be trusted. Modeling that autocorrelation is the job of the SARIMA errors.
+
+### Step 2: Differencing
+
+```{r}
+#| label: ts-step2
+c(ndiffs = ndiffs(res.fit), nsdiffs = nsdiffs(res.fit))
+adf.test(res.fit)
+
+# After seasonal differencing: is an ordinary difference still needed?
+c(ndiffs_after_seasonal = ndiffs(diff(res.fit, lag = 12)),
+  adf_p = adf.test(diff(res.fit, lag = 12))$p.value,
+  kpss_p = kpss.test(diff(res.fit, lag = 12))$p.value)
 ```
 
 ```{r}
-#| label: x11-hh-plot
-par(mfrow = c(4, 1), mar = c(2, 4, 2, 1))
-
-plot(hh_ts, main = "Henry Hub Price, Observed", ylab = "")
-plot(series(x11_hh, "d12"), main = "Trend", ylab = "")
-plot(series(x11_hh, "d10"), main = "Seasonal", ylab = "")
-plot(series(x11_hh, "d13"), main = "Irregular", ylab = "")
-
-par(mfrow = c(1, 1))
+#| label: ts-step2-plots
+ggtsdisplay(diff(res.fit), lag.max = 48, main = "Ordinary difference")
+ggtsdisplay(diff(res.fit, lag = 12), lag.max = 48, main = "Seasonal difference (lag 12)")
+ggtsdisplay(diff(diff(res.fit, lag = 12)), lag.max = 48, main = "Seasonal and ordinary difference")
 ```
 
+> **Choice of d and D.** `ndiffs` and `nsdiffs` suggest one difference of each kind, but after the seasonal difference alone no ordinary difference is needed: `ndiffs` gives 0, the ADF p value is at most 0.01 and the KPSS p value is at least 0.1, so both tests call it stationary. The seasonally differenced residuals have no remaining trend and no yearly peaks in the ACF. Adding an ordinary difference as well adds negative spikes at lags 1 and 2, a mild sign of over differencing. We use $d = 0$ and $D = 1$.
+
+### Step 3: ACF and PACF
+
 ```{r}
-#| label: x11-summary
-seas_res <- series(x11_res, "d10")
-seas_hh <- series(x11_hh, "d10")
-
-# residential seasonal range, first three years and last three years
-range(window(seas_res, end = c(2003, 12)))
-range(window(seas_res, start = c(2022, 9)))
-
-# Henry Hub average seasonal factor by calendar month, and the peak month
-tapply(seas_hh, cycle(seas_hh), mean)
-which.max(tapply(seas_hh, cycle(seas_hh), mean))
+#| label: ts-step3
+ggAcf(diff(res.fit, lag = 12), lag.max = 48) + labs(title = "ACF, seasonally differenced residuals") + theme_minimal()
+ggPacf(diff(res.fit, lag = 12), lag.max = 48) + labs(title = "PACF, seasonally differenced residuals") + theme_minimal()
 ```
 
-> **Residential.** X-11 chose an additive form. The trend rises into 2009 and then drifts. The seasonal swing shrinks over time, since the seasonal high falls from $\approx 0.7326$ in the first three years to $\approx 0.3821$ in the last three, while the seasonal low moves from $\approx -0.8976$ to $\approx -0.7101$. A fixed pattern like classical decomposition would average this change away.
->
-> **Henry Hub.** X-11 chose a multiplicative form. The average seasonal factor is highest in December ($\approx 1.0282$), with January ($\approx 1.0279$) and November ($\approx 1.0269$) close behind, and lowest in March ($\approx 0.9627$), which confirms the winter peak. The seasonal pattern is not constant, with larger swings in the late 2010s and early 2020s, and the irregular part has one very large spike in early 2021.
+> **Reading the ACF and PACF.** At the non seasonal lags, the ACF decays gradually ($\approx 0.83$, $0.71$, $0.62$ at lags 1 to 3), while the PACF has one large spike at lag 1 ($\approx 0.83$) and then cuts off. That is an AR(1) pattern, so $p = 1$, with $p$ up to 3 worth trying, and possibly a small $q$. At the seasonal lags, the ACF has a single negative spike at lag 12 ($\approx -0.27$) and is near zero at lag 24, while the PACF is negative at lag 12 and small afterwards. That points to a seasonal MA(1), so $Q = 1$ and $P = 0$. The PACF spike at lag 13 ($\approx 0.38$) is the interaction of the lag 1 and lag 12 terms, and the model accounts for it without extra terms. Candidates: SARIMA$(1,0,0)(0,1,1)_{12}$, $(1,0,1)(0,1,1)_{12}$ and $(3,0,0)(0,1,1)_{12}$.
 
-### Autocorrelation and Lag Plots
+### Step 4: Parameter search
 
-```{r}
-#| label: acf
-par(mfrow = c(1, 2))
-acf(res_ts, lag.max = 36, main = "Residential Price")
-acf(hh_ts, lag.max = 36, main = "Henry Hub Price")
-lag.plot(res_ts, lags = 12, do.lines = FALSE, main = "Residential Price Lag Plots")
-lag.plot(hh_ts, lags = 12, do.lines = FALSE, main = "Henry Hub Price Lag Plots")
-```
-
-> **Reading the plots.** The residential ACF decays slowly and rises again at multiples of 12 months, and the lag plots tighten again at lag 12, so the series has a strong yearly cycle on top of its trend. The Henry Hub ACF decays slowly with no yearly cycle, which points to a persistent series that drifts. Its lag plots agree: they are tightest at lag 1, spread out over the first several lags and then stay about equally spread, with no tightening at lag 12.
-
-## Stationarity Tests
-
-The ADF test has a null of a unit root, so a small p value points to stationarity. The KPSS test reverses this, so a small p value points to non stationarity. Each series is tested in levels and as year over year percent change.
+We fit every SARIMA$(p,0,q)(P,1,Q)_{12}$ to the residuals with $p, q \le 3$ and $P, Q \le 2$ and rank them by AIC and BIC. All models share the same differencing, so their AIC and BIC values are comparable.
 
 ```{r}
-#| label: stationarity
-series <- list(
-  Residential = train$rprice_RES, Commercial = train$rprice_COM,
-  Industrial = train$rprice_IND, HenryHub = train$hh_real)
+#| label: ts-step4
+d <- 0
+D <- 1
 
-test_series <- function(x){
-  c(adf_p = adf.test(na.omit(x))$p.value, kpss_p = kpss.test(na.omit(x))$p.value)
+results <- data.frame()
+for(p in 0:3){
+  for(q in 0:3){
+    for(P in 0:2){
+      for(Q in 0:2){
+        m <- tryCatch(
+          Arima(res.fit, order = c(p, d, q),
+                seasonal = list(order = c(P, D, Q), period = 12)),
+          error = function(e) NULL)
+        if(!is.null(m)){
+          results <- rbind(results,
+                           data.frame(p, d, q, P, D, Q, AIC = m$aic, BIC = m$bic))
+        }
+      }
+    }
+  }
 }
 
-bind_rows(
-  as_tibble(t(sapply(series, test_series)), rownames = "series") %>% mutate(form = "level"),
-  as_tibble(t(sapply(lapply(series, yoy), test_series)), rownames = "series") %>% mutate(form = "yoy"))
+knitr::kable(head(results[order(results$AIC), ], 5), row.names = FALSE, digits = 3,
+             caption = "Five lowest AIC models")
+knitr::kable(head(results[order(results$BIC), ], 5), row.names = FALSE, digits = 3,
+             caption = "Five lowest BIC models")
 ```
 
-> **Result.** In levels the ADF test is borderline, with p values of $\approx 0.03572$ for residential, $\approx 0.05583$ for commercial, $\approx 0.04991$ for industrial and $\approx 0.02489$ for Henry Hub, while KPSS rejects stationarity for all four (its p value is reported as 0.01, the smallest value the test prints, so the true p value is at most 0.01). In year over year form the two tests agree that all four series are stationary, with ADF p values of at most 0.01 and KPSS p values of at least 0.1. This supports the year over year change we chose in advance for the hypothesis tests.
+```{r}
+#| label: ts-step4-auto
+auto.arima(res.fit)   # cross-check
+```
+
+> **Search and auto.arima.** The search agrees with the ACF and PACF reading: every top model has $(0,1,1)_{12}$ seasonal errors. AIC prefers $(3,0,0)(0,1,1)_{12}$ ($\approx -0.13$), BIC prefers the smaller $(1,0,0)(0,1,1)_{12}$ ($\approx 14.14$), and $(1,0,1)(0,1,1)_{12}$ is second on both lists. `auto.arima` chooses a larger $(2,0,2)(1,1,1)_{12}$. Its AIC ($\approx 2.87$) and BIC ($\approx 28.56$) are worse than all of our top choices, and most of its coefficients are smaller than their standard errors, so it adds parameters without improving the fit. The stepwise search in `auto.arima` does not try every model, which is why it can miss the grid's best.
+
+### Step 5: Model diagnostics
+
+Full diagnostics for two candidates, each fit as the complete model (regression on Henry Hub with SARIMA errors): the lowest AIC order, SARIMA$(3,0,0)(0,1,1)_{12}$, and SARIMA$(1,0,1)(0,1,1)_{12}$, which ranks second on both AIC and BIC. `sarima()` adds a constant when one difference is taken, so it is turned off to match the models in the search.
+
+#### Candidate A: SARIMA(3,0,0)(0,1,1)[12] errors
+
+```{r}
+#| label: ts-diag-a
+#| fig-height: 7
+diag_a <- sarima(y, 3, 0, 0, 0, 1, 1, 12, xreg = xreg, no.constant = TRUE, details = FALSE)
+```
+
+```{r}
+#| label: ts-hist-a
+m1 <- Arima(y, order = c(3, 0, 0), seasonal = list(order = c(0, 1, 1), period = 12), xreg = xreg)
+checkresiduals(m1, lag = 24)
+```
+
+> **Candidate A.** **Residual plot:** the standardized residuals vary around zero with a steady spread and no trend, with the largest in October 2020 ($\approx 3$ standard deviations). **Residual ACF:** no spike crosses the bounds in a way that matters, and the Ljung-Box p values stay above 0.05 at every lag ($\approx 0.88$ at lag 24), so the errors look like white noise. **Distribution and Q-Q plot:** the histogram is close to the normal curve and the points follow the Q-Q line, with only a slightly heavy upper tail. **t-table:** ar1, ar3 and sma1 are significant, but ar2 is not ($p \approx 0.76$), and neither is Henry Hub ($\approx 0.0166$, $p \approx 0.10$). The model fits, but it carries an unnecessary term.
+
+#### Candidate B: SARIMA(1,0,1)(0,1,1)[12] errors
+
+```{r}
+#| label: ts-diag-b
+#| fig-height: 7
+diag_b <- sarima(y, 1, 0, 1, 0, 1, 1, 12, xreg = xreg, no.constant = TRUE, details = FALSE)
+```
+
+```{r}
+#| label: ts-hist-b
+m2 <- Arima(y, order = c(1, 0, 1), seasonal = list(order = c(0, 1, 1), period = 12), xreg = xreg)
+checkresiduals(m2, lag = 24)
+```
+
+> **Candidate B.** **Residual plot:** the residuals behave like those of Candidate A, centered on zero with a steady spread. The largest values are October 2020 ($\approx 2.97$), January 2010 ($\approx -2.67$) and January 2023 ($\approx 2.65$), all within what we expect from about 300 months. **Residual ACF:** there is no meaningful autocorrelation left, and the Ljung-Box p values are above 0.05 at every lag ($\approx 0.55$ at lag 24). **Distribution and Q-Q plot:** the residuals are close to normal, and Shapiro-Wilk does not reject normality ($p \approx 0.29$), so the prediction intervals are reasonable. **t-table:** ar1 ($t \approx 43.6$), ma1 ($t \approx -2.9$) and sma1 ($t \approx -14.6$) are all significant. Henry Hub has the expected positive sign ($\approx 0.0154$ cents per dollar) but is not significant ($p \approx 0.14$).
+
+### Step 6: Final model, regression with SARIMA errors
+
+```{r}
+#| label: ts-step6
+fit <- Arima(y, order = c(1, 0, 1),
+             seasonal = list(order = c(0, 1, 1), period = 12),
+             xreg = xreg)
+summary(fit)
+```
+
+> **Choice.** Both candidates pass every diagnostic, and their AIC values differ by only about 2. We choose Candidate B, regression with SARIMA$(1,0,1)(0,1,1)_{12}$ errors, because every SARIMA term is significant and it ranks second on both AIC and BIC. Candidate A needs an extra AR term that is not significant. Its one month ahead fit has an RMSE of $\approx 0.22$ cents and a MAPE of $\approx 1.05\%$. Henry Hub is kept because that is the model the walkthrough builds, but the data show only a weak gas effect at the national level once the price's own dynamics are modeled. This agrees with H2, which found that pass through is concentrated in high gas share states.
+
+## Part 2: Forecasting
+
+### Step 7: ARIMA on the independent variable
+
+```{r}
+#| label: ts-step7
+auto.arima(hh_all)
+
+fit_x <- Arima(hh_all, order = c(2, 1, 1))
+summary(fit_x)
+checkresiduals(fit_x, lag = 24)
+```
+
+> **Henry Hub model.** `auto.arima` picks ARIMA(2,1,1) for Henry Hub, with one ordinary difference and no seasonal terms. The MA term ($\approx -0.98$) nearly cancels the difference, so the forecast moves slowly from the last price back toward the longer run level instead of staying flat like a random walk. The residuals are close to white noise (Ljung-Box p value $\approx 0.059$, just above 0.05), but they have large spikes at known shocks (2003, Katrina in 2005, Uri in 2021, January 2026) and are much more spread out before 2010, so their distribution has heavy tails and the variance is not constant. Gas shocks are not predictable from past prices, so the Henry Hub forecast has wide intervals.
+
+### Step 8: Forecast Henry Hub
+
+The residential forecast covers September 2026 to August 2028. With a six month lag it needs Henry Hub from March 2026 to February 2028. March to August 2026 are already observed, so only the last 18 months are forecast.
+
+```{r}
+#| label: ts-step8
+fhh <- forecast(fit_x, h = 18)
+autoplot(fhh, include = 120) +
+  labs(title = "Henry Hub Forecast, September 2026 to February 2028",
+       x = "Year", y = "Dollars per million BTU, 2025 dollars") +
+  theme_minimal()
+fhh$mean
+```
+
+### Step 9: Forecast the residential price with the forecast Henry Hub
+
+```{r}
+#| label: ts-step9
+fxreg <- cbind(hh_lag6 = c(window(hh_all, start = c(2026, 3)), fhh$mean))
+
+fcast <- forecast(fit, xreg = fxreg, h = 24)
+fcast$mean
+```
+
+## Benchmark Comparison
+
+### Benchmark forecasts
+
+The benchmarks are the mean of all months, the naive forecast (last value), the seasonal naive forecast (same month last year) and the random walk with drift.
+
+```{r}
+#| label: ts-bench-plot
+h <- 24
+bench <- list(
+  "Mean" = meanf(y, h = h)$mean,
+  "Naive" = naive(y, h = h)$mean,
+  "Seasonal naive" = snaive(y, h = h)$mean,
+  "Drift" = rwf(y, h = h, drift = TRUE)$mean)
+
+p <- autoplot(window(y, start = c(2018, 1)), series = "Actual") +
+  autolayer(fcast$mean, series = "Regression + SARIMA errors", linewidth = 1)
+for(n in names(bench)) p <- p + autolayer(bench[[n]], series = n)
+p + labs(title = "Model and Benchmark Forecasts", x = "Year",
+         y = "Cents per kWh, 2025 dollars", color = "") +
+  theme_minimal()
+```
+
+### Error measures
+
+There is no held out test period, so the error measures come from rolling origin cross validation. Starting in December 2014, every model is fit on the months up to an origin and forecasts the next 12 months. The origin then moves forward one month, and this repeats through the end of the data. The regression model forecasts Henry Hub with its own ARIMA at every origin, exactly as in Steps 7 to 9, so it never sees future gas prices. The same SARIMA errors without Henry Hub are included to show what the regressor adds.
+
+```{r}
+#| label: ts-cv
+n <- length(y)
+origins <- which(time(y) >= 2014 + 11 / 12)   # December 2014 onward
+origins <- origins[origins < n]
+h_cv <- 12
+
+cv_forecasts <- function(i){
+  y_i <- window(y, end = time(y)[i])
+  x_i <- window(x, end = time(y)[i])
+  k <- min(h_cv, n - i)
+
+  # Henry Hub six months before the forecast months: observed for the first six, forecast after that
+  hh_i <- window(hh_all, end = time(y)[i])
+  hh_fc <- forecast(Arima(hh_i, order = c(2, 1, 1)), h = max(k - 6, 1))$mean
+  x_future <- c(window(hh_all, start = time(y)[i] - 5 / 12, end = time(y)[i]), hh_fc)[1:k]
+
+  list(
+    "Regression + SARIMA errors" = forecast(Arima(y_i, order = c(1, 0, 1), seasonal = c(0, 1, 1),
+                                                  xreg = cbind(hh_lag6 = x_i)),
+                                            xreg = cbind(hh_lag6 = x_future), h = k)$mean,
+    "SARIMA errors only" = forecast(Arima(y_i, order = c(1, 0, 1), seasonal = c(0, 1, 1)), h = k)$mean,
+    "Mean" = meanf(y_i, h = k)$mean,
+    "Naive" = naive(y_i, h = k)$mean,
+    "Seasonal naive" = snaive(y_i, h = k)$mean,
+    "Drift" = rwf(y_i, h = k, drift = TRUE)$mean)
+}
+
+cv_errors <- bind_rows(lapply(origins, function(i){
+  k <- min(h_cv, n - i)
+  actual <- as.numeric(y[(i + 1):(i + k)])
+  f <- cv_forecasts(i)
+  bind_rows(lapply(names(f), function(m) tibble(model = m, horizon = 1:k, error = actual - as.numeric(f[[m]]))))
+}))
+
+cv_acc <- cv_errors %>%
+  group_by(model) %>%
+  summarise(MAE = mean(abs(error)), MSE = mean(error^2), RMSE = sqrt(MSE),
+            MAE_1_month = mean(abs(error[horizon == 1])),
+            MAE_12_months = mean(abs(error[horizon == 12]))) %>%
+  arrange(MAE)
+
+knitr::kable(cv_acc, digits = 3,
+             caption = "Rolling origin errors, forecasts made from December 2014 to July 2026")
+```
+
+```{r}
+#| label: ts-cv-plot
+cv_errors %>%
+  group_by(model, horizon) %>%
+  summarise(MAE = mean(abs(error)), .groups = "drop") %>%
+  ggplot(aes(horizon, MAE, color = model)) +
+  geom_line() +
+  geom_point(size = 1) +
+  scale_x_continuous(breaks = 1:12) +
+  labs(title = "Forecast Error by Horizon", x = "Months ahead", y = "MAE, cents per kWh", color = "") +
+  theme_minimal()
+```
+
+> **Does the model beat the benchmarks?** Yes. Over about 140 forecast origins, the regression with SARIMA errors has the lowest error on every measure: MAE $\approx 0.292$ cents and MSE $\approx 0.140$, against $\approx 0.323$ and $\approx 0.179$ for the best benchmark, seasonal naive. The gain is largest at short horizons, where the one month ahead MAE is $\approx 0.193$ against $\approx 0.257$ for naive and $\approx 0.320$ for seasonal naive, because the model uses both the most recent level and the seasonal pattern. By 12 months ahead the model and the naive benchmarks are close ($\approx 0.324$ against $\approx 0.329$). The mean forecast is worst, since it ignores both the level and the season. Adding Henry Hub improves on the same SARIMA errors without it only slightly (MAE $\approx 0.292$ against $\approx 0.294$), so almost all of the model's skill comes from the price's own history.
+
+## Final Forecast
+
+```{r}
+#| label: ts-final
+autoplot(fcast, include = 120) +
+  ggtitle("Residential Price Forecast for the Next 24 Months") +
+  labs(subtitle = "Regression on Henry Hub (lag 6) with SARIMA(1,0,1)(0,1,1)[12] errors, 80% and 95% intervals") +
+  xlab("Year") +
+  ylab("Cents per kWh, 2025 dollars") +
+  theme_minimal()
+
+# Forecast summary by year
+tibble(month = seq(as.Date("2026-09-01"), by = "month", length.out = 24),
+       mean = as.numeric(fcast$mean),
+       lo95 = as.numeric(fcast$lower[, 2]), hi95 = as.numeric(fcast$upper[, 2])) %>%
+  group_by(period = ifelse(month < as.Date("2027-09-01"), "Sep 2026 to Aug 2027", "Sep 2027 to Aug 2028")) %>%
+  summarise(mean = mean(mean), lo95 = mean(lo95), hi95 = mean(hi95))
+```
+
+> **What the forecast says.** The model expects the real residential price to stay near its current high level, at an average of $\approx 17.39$ cents per kWh from September 2026 to August 2027 and $\approx 17.33$ the year after, slightly below the $\approx 17.67$ average of the last 12 months. The summer high and winter low continue, with forecast peaks near 17.7 cents in spring and late summer and lows near 16.7 to 16.8 cents in December and January. The forecast Henry Hub price rises gently from about \$2.7 to \$3.2, which adds very little because its coefficient is small. Uncertainty grows with the horizon. The 95% interval is about $\pm 0.78$ cents in the first year and about $\pm 1.14$ cents in the second, so a further rise or a fall back to the 2023 and 2024 level of about 16.9 cents are both plausible. The model has $d = 0$, so it pulls the price slowly back toward its recent level rather than extending the 2025 and 2026 climb. If the forces behind that climb continue, such as demand growth and grid investment, which are outside this model, the forecast is likely to be too low.

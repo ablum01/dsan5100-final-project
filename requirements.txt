@@ -11,6 +11,8 @@ jsonlite
 plotly
 tseries
 seasonal
+forecast
+astsa
 httr
 readxl
 knitr
@@ -19,5 +21,5 @@ car
 rstatix
 
 # Versions tested: tidyverse 2.0.0, jsonlite 2.0.0, plotly 4.12.1, tseries 0.10.63,
-# seasonal 1.11.0, httr 1.4.9, readxl 1.5.0, knitr 1.52, rmarkdown 2.32,
+# seasonal 1.11.0, forecast 9.0.2, astsa 2.5, httr 1.4.9, readxl 1.5.0, knitr 1.52, rmarkdown 2.32,
 # car 3.1.5, rstatix 1.1.0
