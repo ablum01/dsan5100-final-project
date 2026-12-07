@@ -12,7 +12,7 @@ Team: Anand Blum, Petra Chuenarrom, Marco Da Santos Manziano, Michael Taglia
    pkgs <- readLines("requirements.txt")
    install.packages(pkgs[!grepl("^#|^$", pkgs)])
    ```
-   `tseries` runs the ADF and KPSS tests, `forecast` fits the ARIMA models and forecasts, and `astsa` runs the `sarima()` diagnostics.
+   `tseries` runs the ADF and KPSS tests, `seasonal` runs the X-11 decomposition (it installs the X-13 program it needs), `forecast` fits the ARIMA models and forecasts, and `astsa` runs the `sarima()` diagnostics.
 3. Render from the project folder: `quarto render gas_electricity_project.qmd`
 
 If rendering fails with a "file not found" error, check that the terminal is in the project folder, since data paths like `data/raw/` are relative.

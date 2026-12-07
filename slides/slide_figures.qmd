@@ -410,6 +410,31 @@ decomp_fig(hh_decomp, "Henry Hub (multiplicative, $ per million BTU)", "bk_decom
 ```
 
 ```{r}
+#| label: x11-both
+#| fig-width: 5.6
+#| fig-height: 4.8
+# X-11 decomposition of each series, from the time series section
+x11_fig <- function(fit_x11, title, file) {
+  df <- tibble(t = as.numeric(time(original(fit_x11))), Observed = as.numeric(original(fit_x11)),
+               Trend = as.numeric(series(fit_x11, "d12")), Seasonal = as.numeric(series(fit_x11, "d10")),
+               Irregular = as.numeric(series(fit_x11, "d13"))) %>%
+    pivot_longer(-t, names_to = "component", values_to = "v") %>%
+    mutate(component = factor(component, levels = c("Observed", "Trend", "Seasonal", "Irregular")))
+  p <- ggplot(df, aes(t, v)) +
+    geom_line(color = NAVY, linewidth = 0.5, na.rm = TRUE) +
+    facet_wrap(~component, ncol = 1, scales = "free_y", strip.position = "left") +
+    labs(x = NULL, y = NULL, title = title) +
+    theme_minimal(base_size = 15, base_family = "Arial") +
+    theme(panel.grid.minor = element_blank(), axis.text = element_text(color = INK),
+          strip.placement = "outside", plot.title = element_text(face = "bold", size = 14, color = INK),
+          strip.text.y.left = element_text(angle = 90, hjust = 0.5, size = 12, face = "bold", color = INK))
+  save_fig(p, file, 5.6, 4.8)
+}
+x11_fig(x11_res, "Residential (additive, cents per kWh)", "bk_x11_res.png")
+x11_fig(x11_hh, "Henry Hub (multiplicative, $ per million BTU)", "bk_x11_hh.png")
+```
+
+```{r}
 #| label: lag-both
 #| fig-width: 9
 #| fig-height: 4.6

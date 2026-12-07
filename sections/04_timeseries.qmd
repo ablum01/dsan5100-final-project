@@ -91,6 +91,53 @@ c(swing_2002_2004 = mean(swing[c("2002", "2003", "2004")]), swing_2023_2025 = me
 
 > **Components.** The trend matches the plot above: it rises from $\approx 15.2$ cents in 2002 to $\approx 17.2$ in 2009, eases to $\approx 16.3$ by 2021, and climbs to $\approx 17.7$ in 2026. The seasonal component is large and regular, from $\approx -0.73$ cents in January to $\approx +0.45$ in August, a swing of more than one cent, with prices above average from April to October. It explains $\approx 75\%$ of the variance left after the trend is removed. The remainder has a standard deviation of $\approx 0.23$ cents and is mostly noise. It shows some runs, a sign that the fixed seasonal pattern of classical decomposition does not fit every year exactly. The swing within a year of the detrended series shrinks from $\approx 1.75$ cents on average in 2002 to 2004 to $\approx 1.12$ cents in 2023 to 2025, a change that a fixed seasonal pattern averages away.
 
+### X-11 decomposition
+
+Classical decomposition keeps the same seasonal pattern every year. X-11 builds on it but lets the seasonal pattern change over time, so we also fit it to both series. It picks an additive or multiplicative form for each series.
+
+```{r}
+#| label: ts-x11
+# X-11 decomposition of both series, all months
+x11_res <- seas(res_all, x11 = "")
+x11_hh <- seas(hh_all, x11 = "")
+
+# Form chosen for each series: none is additive, log is multiplicative
+c(residential = transformfunction(x11_res), henry_hub = transformfunction(x11_hh))
+```
+
+```{r}
+#| label: ts-x11-plots
+#| fig-height: 7
+for (fit_x11 in list(list(x11_res, "Residential Price"), list(x11_hh, "Henry Hub Price"))) {
+  par(mfrow = c(4, 1), mar = c(2, 4, 2, 1))
+  plot(original(fit_x11[[1]]), main = paste(fit_x11[[2]], "Observed"), ylab = "")
+  plot(series(fit_x11[[1]], "d12"), main = "Trend", ylab = "")
+  plot(series(fit_x11[[1]], "d10"), main = "Seasonal", ylab = "")
+  plot(series(fit_x11[[1]], "d13"), main = "Irregular", ylab = "")
+}
+par(mfrow = c(1, 1))
+```
+
+```{r}
+#| label: ts-x11-summary
+x11_seas_res <- series(x11_res, "d10")
+x11_seas_hh <- series(x11_hh, "d10")
+
+# Residential seasonal swing within each year, first three and last three full years
+x11_swing <- tapply(x11_seas_res, floor(time(x11_seas_res)), function(x) diff(range(x)))
+c(swing_2001_2003 = mean(x11_swing[c("2001", "2002", "2003")]),
+  swing_2023_2025 = mean(x11_swing[c("2023", "2024", "2025")]))
+
+# Henry Hub average seasonal factor by calendar month
+round(setNames(tapply(x11_seas_hh, cycle(x11_seas_hh), mean), month.abb), 4)
+
+# Largest Henry Hub irregular values
+x11_irr_hh <- series(x11_hh, "d13")
+data.frame(time = time(x11_irr_hh), irregular = as.numeric(x11_irr_hh))[order(-x11_irr_hh)[1:3], ]
+```
+
+> **X-11 versus classical.** X-11 chose an additive form for residential and a multiplicative (log) form for Henry Hub, the same forms used in the classical decompositions. Unlike classical decomposition, its seasonal pattern can change from year to year, and for residential it does: the swing within a year shrinks from $\approx 1.615$ cents on average in 2001 to 2003 to $\approx 0.955$ cents in 2023 to 2025, a change that a fixed seasonal pattern averages away. For Henry Hub the average seasonal factor peaks in January ($\approx 1.036$) and is lowest in March ($\approx 0.966$), the same winter peak as the classical result. The Henry Hub irregular part has its largest spikes in February 2021 and January 2026.
+
 ### Lag plots and ACF
 
 ```{r}
@@ -465,6 +512,11 @@ tibble(month = seq(as.Date("2026-09-01"), by = "month", length.out = 24),
 kwh <- 899
 c(next_year = mean(fcast$mean[1:12]), past_year = mean(tail(y, 12)),
   low95 = mean(fcast$lower[1:12, 2]), high95 = mean(fcast$upper[1:12, 2])) * kwh / 100
+
+# Next month, January 2027 and August 2027, with 95% ranges
+rbind(sep_2026 = c(fcast$mean[1], fcast$lower[1, 2], fcast$upper[1, 2]),
+      jan_2027 = c(fcast$mean[5], fcast$lower[5, 2], fcast$upper[5, 2]),
+      aug_2027 = c(fcast$mean[12], fcast$lower[12, 2], fcast$upper[12, 2])) * kwh / 100
 ```
 
-> **What it means for a bill.** For an average home using 899 kWh a month, the [EIA average for 2022](https://www.eia.gov/tools/faqs/faq.php?id=97&t=3), the forecast price works out to $\approx$ \$156.31 a month from September 2026 to August 2027, against $\approx$ \$158.84 over the past 12 months. The monthly 95% intervals average $\approx$ \$149.33 to $\approx$ \$163.29. This is a national average, and the hypothesis tests found that homes in high gas share states carry most of the risk from the next gas spike.
+> **What it means for a bill.** For an average residential customer using 899 kWh a month, the [EIA average for 2022](https://www.eia.gov/tools/faqs/faq.php?id=97&t=3), the forecast price works out to $\approx$ \$156.31 a month from September 2026 to August 2027, against $\approx$ \$158.84 over the past 12 months. The monthly 95% intervals average $\approx$ \$149.33 to $\approx$ \$163.29. One month ahead, where the model is most accurate, the September 2026 forecast is $\approx$ \$159.64 (95% range $\approx$ \$155.61 to $\approx$ \$163.68). The lowest month is January 2027 at $\approx$ \$150.98, and by August 2027 the 95% range widens to $\approx$ \$147.84 to $\approx$ \$165.12. This is a national average, and the hypothesis tests found that residential customers in high gas share states carry most of the risk from the next gas spike.

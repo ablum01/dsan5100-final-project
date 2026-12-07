@@ -10,6 +10,7 @@ library(tidyverse)
 library(jsonlite)
 library(plotly)
 library(tseries)
+library(seasonal)
 
 # Print wide tables in full
 options(width = 200, pillar.width = Inf, pillar.sigfig = 7)

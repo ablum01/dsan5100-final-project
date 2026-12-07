@@ -203,7 +203,7 @@ TukeyHSD(h2_fit)
 
 > **Result.** We reject $H_0$. The mean residential response is $\approx -1.116$ percentage points in the low gas group, $\approx 0.686$ in the middle group and $\approx 4.405$ in the high group. The Kruskal-Wallis p value is $\approx 1.854 \times 10^{-4}$. Dunn's test (Holm adjusted) finds that the high group differs from both the low group (p value $\approx 1.41 \times 10^{-4}$) and the middle group ($\approx 0.011$), while low and middle do not differ ($\approx 0.188$). The ANOVA check agrees, with $F \approx 10.98$ (p value $\approx 1.22 \times 10^{-4}$), and Tukey's HSD gives the same pattern ($\approx 9.1 \times 10^{-5}$, $\approx 0.009$ and $\approx 0.287$).
 
-> **Takeaway.** The weak national residential effect in H1 hides a clear split. States that generate a large share of their power from gas pass spikes through to residential bills, and low gas states show essentially no response. As in H1, all states share the same spike months, so the p values are somewhat too small.
+> **Takeaway.** The weak national residential effect in H1 hides a clear split. In states that generate a large share of their power from gas, residential prices grow faster after spikes, while low gas states show essentially no response. As in H1, all states share the same spike months, so the p values are somewhat too small.
 
 ### Where the Response Is Largest
 
