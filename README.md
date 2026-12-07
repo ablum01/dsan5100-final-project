@@ -26,9 +26,9 @@ To refresh the data, delete everything in `data/raw/` and render again. Retail p
 - `gas_electricity_project.qmd`: main document, pulls in the section files
 - `sections/01_data.qmd`: data pull, cleaning, inflation adjustment, join
 - `sections/02_eda.qmd`: general exploratory analysis and findings
-- `sections/03_hypothesis.qmd`: spike definition, state responses and H1
+- `sections/03_hypothesis.qmd`: spike definition, state responses, H1, H2 with state maps, and H3
 - `sections/04_timeseries.qmd`: time series EDA, regression on Henry Hub with SARIMA errors, benchmark comparison and a 24 month forecast
-- `sections/06_bootstrap.qmd`: bootstrap comparing high and low natural gas share states
+- `sections/06_bootstrap.qmd`: bootstrap comparing high and low natural gas share states, and a summary table of all hypothesis tests
 - `sections/05_appendix.qmd`: H1 on the national monthly data, kept as a check
 - `requirements.txt`: R packages to install before rendering
 - `data/`: cached raw pulls and the joined monthly dataset

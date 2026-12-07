@@ -10,7 +10,6 @@ library(tidyverse)
 library(jsonlite)
 library(plotly)
 library(tseries)
-library(seasonal)
 
 # Print wide tables in full
 options(width = 200, pillar.width = Inf, pillar.sigfig = 7)
@@ -86,7 +85,7 @@ download_date <- readLines("data/raw/download_date.txt")
 c(price = nrow(price_raw), generation = nrow(gen_raw), henry_hub = nrow(hh_raw), cpi = nrow(cpi_raw))
 ```
 
-The data was downloaded on `r download_date`. EIA labels its most recent months as preliminary, and they can be revised later. We keep them on purpose, since dropping them would shorten the series and shrink the holdout test.
+The data was downloaded on `r download_date`. EIA labels its most recent months as preliminary, and they can be revised later. We keep them on purpose, since dropping them would shorten the series.
 
 ## Clean and Join
 
@@ -116,7 +115,7 @@ hh <- hh_raw %>%
 
 ### Adjust for inflation
 
-Nominal prices rise with general inflation, and the biggest gas spikes happened in high inflation years. To keep inflation from looking like a gas effect, every price is converted to 2025 dollars using the CPI. Nominal columns are kept for a robustness check.
+Nominal prices rise with general inflation, and the biggest gas spikes happened in high inflation years. To keep inflation from looking like a gas effect, every price is converted to 2025 dollars using the CPI. Nominal columns are kept for comparison, and the EDA compares nominal and real growth.
 
 ```{r}
 #| label: inflation
@@ -144,7 +143,7 @@ macro <- hh %>%
 
 ### Join
 
-The sources overlap from January 2001 to August 2026, so the joined data keeps that window. The last 12 months are flagged as the test holdout.
+The sources overlap from January 2001 to August 2026, so the joined data keeps that window. The last 12 months, September 2025 to August 2026, are flagged with a holdout column.
 
 ```{r}
 #| label: join
@@ -166,7 +165,7 @@ dat <- price %>%
 
 ### Flag outliers
 
-A price is flagged when it jumps by more than 20 percent in one month and then reverses by more than 20 percent the next month. Flagged values are kept. Some are real events, such as Texas during Winter Storm Uri, and removing them would remove the gas shocks we want to study. The flags are used for robustness checks.
+A price is flagged when it jumps by more than 20 percent in one month and then reverses by more than 20 percent the next month. Flagged values are kept. Some are real events, such as Texas during Winter Storm Uri, and removing them would remove the gas shocks we want to study. The flags are kept for reference, and every analysis uses all values.
 
 ```{r}
 #| label: outliers
@@ -218,7 +217,7 @@ write_csv(dat, "data/joined_monthly.csv")
 
 ## National Series and Train Test Split
 
-The time series work uses the US average retail price for each sector and the Henry Hub price. The last 12 months are held out for testing, so every test and model below uses the training months only.
+The time series work uses the US average retail price for each sector and the Henry Hub price. The hypothesis tests use the training months only, January 2001 to August 2025, the window set at the start of the project, when the last 12 months were reserved as a forecast holdout. The time series model was later evaluated with a rolling forecast test over every month instead, so it uses all months through August 2026.
 
 ```{r}
 #| label: national

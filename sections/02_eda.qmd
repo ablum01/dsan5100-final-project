@@ -75,9 +75,31 @@ train %>%
   summarise(across(c(hh_real, rprice_RES, rprice_COM, rprice_IND), ~ sd(yoy(.x), na.rm = TRUE)))
 ```
 
+## Gas Share of Generation
+
+```{r}
+#| label: gas-share-trend
+# Natural gas share of generation, all 50 states summed, by full calendar year
+gas_trend <- dat %>%
+  mutate(year = as.integer(format(as.Date(month), "%Y"))) %>%
+  filter(year <= 2025) %>%
+  group_by(year) %>%
+  summarise(gas_share = sum(gen_gas, na.rm = TRUE) / sum(gen_total, na.rm = TRUE))
+
+ggplot(gas_trend, aes(year, 100 * gas_share)) +
+  geom_line() +
+  geom_point() +
+  labs(title = "Natural Gas Share of Generation, 50 States", x = "Year", y = "Gas share of generation (%)")
+
+gas_trend %>% filter(year %in% c(2001, 2025))
+```
+
+> **Gas share.** Summed over the 50 states, natural gas made $\approx 17.1\%$ of generation in 2001 and $\approx 40.9\%$ in 2025. The share rises in most years, peaks at $\approx 43.4\%$ in 2024 and eases slightly in 2025. More and more of the power on the grid is exposed to gas price swings, which is why this project asks how those swings reach electricity prices.
+
 # EDA Findings
 
 - Natural gas prices peak in winter, while electricity prices peak in summer. The proposal said gas peaks in summer, so the report should state the winter peak instead.
 - Gas is far more volatile than electricity. The standard deviation of year over year change is $\approx 48.5$ percent for Henry Hub, against $\approx 2.9$ for residential and commercial prices and $\approx 4.8$ for industrial. Industrial is the most volatile electricity sector. Gas has large spikes around 2005, 2008 and 2022.
 - Inflation inflates nominal electricity growth, most visibly in 2022 and 2023, when nominal growth runs well above real growth. That overlaps with the Ukraine war gas spike, which is why the tests use real prices.
 - Residential prices carry a clear seasonal cycle, so we compare months with year over year change, a choice the time series section checks.
+- Natural gas made about 17% of the electricity generated in the 50 states in 2001 and about 41% in 2025, so gas price swings now touch much more of the grid.

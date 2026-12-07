@@ -1,6 +1,6 @@
-# Bootstrap: High vs Low Gas-Share States
+# Bootstrap: High vs Low Gas Share States
 
-Section 3 found that retail prices grow faster after gas spikes. Here we ask whether that response is larger in states that generate more of their electricity from natural gas. Each state's response is its average growth six months after spike months minus its average growth after non spike months, as in Section 3. States are split at the median training-period gas share, and we bootstrap the difference in average response (high minus low) by resampling states with replacement within each group 10,000 times.
+Section 3 found that retail prices grow faster after gas spikes. Here we ask whether that response is larger in states that generate more of their electricity from natural gas. Each state's response is its average growth six months after spike months minus its average growth after non spike months, as in Section 3. States are split at the median gas share over the training months, and we bootstrap the difference in average response (high minus low) by resampling states with replacement within each group 10,000 times.
 
 ```{r}
 #| label: boot-gas-share
@@ -56,8 +56,19 @@ boot_gas_results <- data.frame(
 boot_gas_results
 ```
 
-> **Result.** High gas-share states respond more strongly to gas spikes in all three sectors. Their average response is $\approx 3.449$ percentage points for residential, $\approx 4.043$ for commercial and $\approx 6.913$ for industrial, compared with $\approx -0.923$, $\approx -0.455$ and $\approx 1.873$ for low gas-share states. The differences, $\approx 4.372$, $\approx 4.498$ and $\approx 5.040$, have bootstrap 95% intervals of $(\approx 2.488,\ \approx 6.259)$, $(\approx 2.423,\ \approx 6.491)$ and $(\approx 2.298,\ \approx 7.718)$, all excluding 0.
+> **Result.** High gas share states respond more strongly to gas spikes in all three sectors. Their average response is $\approx 3.449$ percentage points for residential, $\approx 4.043$ for commercial and $\approx 6.913$ for industrial, compared with $\approx -0.923$, $\approx -0.455$ and $\approx 1.873$ for low gas share states. The differences, $\approx 4.372$, $\approx 4.498$ and $\approx 5.040$, have bootstrap 95% intervals of $(\approx 2.488,\ \approx 6.259)$, $(\approx 2.423,\ \approx 6.491)$ and $(\approx 2.298,\ \approx 7.718)$, all excluding 0.
 
-> **Takeaway.** The spike effect in Section 3 comes mostly from high gas-share states. Low gas-share states show essentially no residential or commercial response, and a much smaller industrial one.
+> **Takeaway.** The spike effect in Section 3 comes mostly from high gas share states. Low gas share states show essentially no residential or commercial response, and a much smaller industrial one.
 
-> **Caveat.** As in Section 3, every state shares the same spike months, so the states are not fully independent, and the intervals are likely somewhat too narrow. The median split is our choice; other cutoffs could give different numbers.
+> **Caveat.** As in Section 3, every state shares the same spike months, so the states are not fully independent, and the intervals are likely somewhat too narrow. The median split is our choice, and other cutoffs could give different numbers.
+
+## Summary of the Hypothesis Tests
+
+| Question | Test | Result | In plain words |
+|---|---|---|---|
+| H1: Do prices grow faster after spikes? | Paired t test, Wilcoxon signed rank where the differences are not normal | Reject $H_0$ in all three sectors (p values $\approx 0.047$, $\approx 0.002$ and $\approx 6.943 \times 10^{-7}$) | Yes, most for industrial prices |
+| H2: Does the residential response differ by gas share group? | Kruskal-Wallis with Dunn's test, since the ANOVA residuals are not normal | Reject $H_0$ (p value $\approx 1.854 \times 10^{-4}$). High differs from low and middle | High gas states respond most |
+| How large is the high minus low gap? | Bootstrap of the difference in means, 10,000 resamples of states | $\approx 4.3721$, $\approx 4.4981$ and $\approx 5.0397$ percentage points, every 95% interval above 0 | The gap holds in every sector |
+| H3: Does the most responsive sector depend on gas share group? | Fisher's exact test, since 6 of 9 expected counts are below 5 | Fail to reject $H_0$ (p value $\approx 0.975$) | Industrial leads in 38 of 50 states |
+
+> **Takeaway.** Every test uses the state as the unit. A higher gas share means bigger price increases after a spike in every sector, and industrial prices respond most in 38 of 50 states whatever the gas share.

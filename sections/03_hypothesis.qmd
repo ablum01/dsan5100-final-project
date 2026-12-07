@@ -2,7 +2,7 @@
 
 ## Spike Definition
 
-A spike month is a training month where the year over year change in the real Henry Hub price is above the 90th percentile of all training months. Every other training month is a non spike month. The outcome is each state's year over year change in the real retail price six months later, so only months with a training outcome six months ahead are used. The year over year measure and the six month horizon are chosen in advance from intuition about how gas costs reach bills, and the time series section is where we check them.
+A spike month is a training month where the year over year change in the real Henry Hub price is above the 90th percentile of all training months. Every other training month is a non spike month. The outcome is each state's year over year change in the real retail price six months later, so only months with a training outcome six months ahead are used. The year over year measure and the six month horizon are chosen in advance from intuition about how gas costs reach bills. The time series section shows that price levels are not stationary and carry a yearly cycle, which supports comparing like months a year apart. The six month lag itself is not tested, so it is a limitation.
 
 ```{r}
 #| label: spike
@@ -111,6 +111,15 @@ h1_state_results
 
 > **Takeaway.** Industrial prices respond most, as in the national monthly version in the appendix, but the p values are far larger and the residential and commercial effects are smaller than that version suggested. Residential is the weakest, with 28 of 50 states showing higher growth after spikes and the evidence only just below the 5% level.
 
+```{r}
+#| label: h1-growth
+# Average real growth six months after spike months and after other months, across the 50 states
+state_resp %>%
+  summarise(across(c(spike_RES, other_RES, spike_COM, other_COM, spike_IND, other_IND), mean))
+```
+
+> **Growth rates.** In plain numbers, averaged over the 50 states, real residential prices were $\approx 1.79\%$ higher than a year earlier six months after spike months, against $\approx 0.53\%$ after other months. For commercial prices the figures are $\approx 1.82\%$ and $\approx 0.03\%$, and for industrial prices $\approx 4.56\%$ and $\approx 0.16\%$.
+
 ## H2: Do States That Rely More on Natural Gas Respond More Strongly?
 
 For each state, gas share is its total natural gas generation divided by its total generation over the training months (January 2001 to August 2025), the same window as the responses. We rank the states by gas share and split them into three groups of about equal size (17, 17 and 16 states): low, middle and high.
@@ -195,6 +204,66 @@ TukeyHSD(h2_fit)
 > **Result.** We reject $H_0$. The mean residential response is $\approx -1.116$ percentage points in the low gas group, $\approx 0.686$ in the middle group and $\approx 4.405$ in the high group. The Kruskal-Wallis p value is $\approx 1.854 \times 10^{-4}$. Dunn's test (Holm adjusted) finds that the high group differs from both the low group (p value $\approx 1.41 \times 10^{-4}$) and the middle group ($\approx 0.011$), while low and middle do not differ ($\approx 0.188$). The ANOVA check agrees, with $F \approx 10.98$ (p value $\approx 1.22 \times 10^{-4}$), and Tukey's HSD gives the same pattern ($\approx 9.1 \times 10^{-5}$, $\approx 0.009$ and $\approx 0.287$).
 
 > **Takeaway.** The weak national residential effect in H1 hides a clear split. States that generate a large share of their power from gas pass spikes through to residential bills, and low gas states show essentially no response. As in H1, all states share the same spike months, so the p values are somewhat too small.
+
+### Where the Response Is Largest
+
+The maps place each state on a tile grid, one square per state, so small states are as visible as large ones.
+
+```{r}
+#| label: h2-map
+#| fig-height: 4.5
+# Tile grid position of each state (column, row)
+state_grid <- tribble(~state, ~col, ~row,
+  "AK", 1, 1, "ME", 12, 1, "VT", 11, 2, "NH", 12, 2,
+  "WA", 2, 3, "ID", 3, 3, "MT", 4, 3, "ND", 5, 3, "MN", 6, 3, "IL", 7, 3, "WI", 8, 3, "MI", 9, 3, "NY", 10, 3, "RI", 11, 3, "MA", 12, 3,
+  "OR", 2, 4, "NV", 3, 4, "WY", 4, 4, "SD", 5, 4, "IA", 6, 4, "IN", 7, 4, "OH", 8, 4, "PA", 9, 4, "NJ", 10, 4, "CT", 11, 4,
+  "CA", 2, 5, "UT", 3, 5, "CO", 4, 5, "NE", 5, 5, "MO", 6, 5, "KY", 7, 5, "WV", 8, 5, "VA", 9, 5, "MD", 10, 5, "DE", 11, 5,
+  "AZ", 3, 6, "NM", 4, 6, "KS", 5, 6, "AR", 6, 6, "TN", 7, 6, "NC", 8, 6, "SC", 9, 6,
+  "OK", 5, 7, "LA", 6, 7, "MS", 7, 7, "AL", 8, 7, "GA", 9, 7,
+  "HI", 1, 8, "TX", 5, 8, "FL", 10, 8)
+map_df <- left_join(state_grid, state_groups, by = "state")
+
+ggplot(map_df, aes(col, -row, fill = 100 * gas_share)) +
+  geom_tile(color = "white") +
+  geom_text(aes(label = state, color = gas_share > 0.3), size = 3.5) +
+  scale_fill_gradient(low = "#E4F2F5", high = "#002D50", limits = c(0, 60), oob = scales::squish,
+                      name = "Gas share (%)") +
+  scale_color_manual(values = c(`TRUE` = "white", `FALSE` = "black"), guide = "none") +
+  coord_equal() +
+  theme_void() +
+  labs(title = "Gas Share of Generation by State, January 2001 to August 2025")
+
+ggplot(map_df, aes(col, -row, fill = resp_RES)) +
+  geom_tile(color = "white") +
+  geom_text(aes(label = state), size = 3.5) +
+  scale_fill_gradient2(low = "#4A7FA7", mid = "#F4F4F4", high = "#C8701E", midpoint = 0,
+                       name = "Response (pp)") +
+  coord_equal() +
+  theme_void() +
+  labs(title = "Residential Response to Gas Spikes by State")
+```
+
+```{r}
+#| label: h2-groups-growth
+# Growth after spike months and after other months by gas share group, and states with a positive response
+state_groups %>%
+  group_by(gas_group) %>%
+  summarise(n_states = n(), min_share = min(gas_share), max_share = max(gas_share),
+            spike_RES = mean(spike_RES), other_RES = mean(other_RES), positive = sum(resp_RES > 0))
+
+# Rank correlation between gas share and residential response
+cor.test(state_groups$gas_share, state_groups$resp_RES, method = "spearman", exact = FALSE)
+
+# Largest and smallest residential responses
+state_groups %>%
+  arrange(desc(resp_RES)) %>%
+  select(state, gas_group, gas_share, spike_RES, other_RES, resp_RES) %>%
+  slice(c(1:6, 45:50))
+```
+
+> **Where.** The two maps line up. The states with the darkest gas share tiles, such as Texas, Louisiana, Florida, Massachusetts and Rhode Island, are mostly orange on the response map, while the low gas states of the Plains and Mountain West, such as North Dakota, South Dakota and Wyoming, are blue. In the high gas group, real residential prices were $\approx 4.78\%$ higher than a year earlier six months after spike months, against $\approx 0.37\%$ after other months, and 14 of the 16 states have a positive response. In the low gas group the order flips ($\approx -0.45\%$ against $\approx 0.66\%$) and only 4 of the 17 states are positive. The Spearman rank correlation between gas share and residential response is $\approx 0.56$ (p value $\approx 2.66 \times 10^{-5}$).
+>
+> **Exceptions.** New Hampshire has the largest response ($\approx 12.77$ percentage points) with a middle gas share, and Hawaii responds strongly ($\approx 8.01$) with no gas generation at all. They are the two outliers behind the failed normality check above.
 
 ## H3: Does the Most Responsive Sector Depend on Gas Reliance?
 

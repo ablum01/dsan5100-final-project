@@ -2,7 +2,7 @@
 
 This section models the US average residential electricity price in 2025 dollars, using every month from January 2001 to August 2026. The model is a regression on the Henry Hub price with SARIMA errors. Part 1 fits a linear regression, models what it leaves over with a seasonal ARIMA (SARIMA), and combines the two. Part 2 forecasts Henry Hub with its own ARIMA model and plugs that forecast into the combined model to forecast the residential price.
 
-The hypothesis tests found that residential prices grow faster about six months after gas price spikes, so the regressor is the Henry Hub price six months earlier.
+The hypothesis tests measure price growth six months after gas price spikes, a lag set in advance, so the regressor is the Henry Hub price six months earlier. Regression with ARIMA errors and the rolling forecast test used for the benchmark comparison go beyond the methods covered in class.
 
 ```{r}
 #| label: ts-setup
@@ -63,7 +63,7 @@ plot_ly(us, x = ~month) %>%
          margin = list(r = 70))
 ```
 
-> **Patterns.** The real residential price ranges from $\approx 14.11$ to $\approx 18.24$ cents per kWh. It climbs from about 15 cents in 2002 to a peak near 17.3 in 2009. That rise follows the gas price run up through Hurricane Katrina and the 2008 peak, arriving with a delay because utility rates are reset slowly. During the shale gas boom, Henry Hub falls to a fraction of its 2008 level, and the residential price drifts down to about 16.3 cents by 2020 and 2021. After the Ukraine war gas spike and the 2022 inflation surge, it rises again, and it reaches new highs in 2025 and 2026 ($\approx 18.24$ in April 2026) even though gas is cheap again. That last rise is not explained by gas. On top of the trend there is a strong and regular yearly cycle, high in summer and low in winter, and its size stays about the same throughout. Unusual months stand out mostly in Henry Hub (Katrina in late 2005, Winter Storm Uri in February 2021, a cold snap in January 2026), and they barely show in the residential price.
+> **Patterns.** The real residential price ranges from $\approx 14.11$ to $\approx 18.24$ cents per kWh. It climbs from about 15 cents in 2002 to a peak near 17.3 in 2009. That rise follows the gas price run up through Hurricane Katrina and the 2008 peak, arriving with a delay because utility rates are reset slowly. During the shale gas boom, Henry Hub falls to a fraction of its 2008 level, and the residential price drifts down to about 16.3 cents by 2020 and 2021. After the Ukraine war gas spike and the 2022 inflation surge, it rises again, and it reaches new highs in 2025 and 2026 ($\approx 18.24$ in April 2026) even though gas is cheap again. That last rise is not explained by gas. On top of the trend there is a strong yearly cycle, high in summer and low in winter, which becomes smaller in later years (see the decomposition below). Unusual months stand out mostly in Henry Hub (Katrina in late 2005, Winter Storm Uri in February 2021, a cold snap in January 2026), and they barely show in the residential price.
 
 ### Classical decomposition
 
@@ -83,9 +83,13 @@ round(setNames(res_decomp$figure, month.abb), 3)
 detrended <- res_all - res_decomp$trend
 c(seasonal_share = 1 - var(res_decomp$random, na.rm = TRUE) / var(detrended, na.rm = TRUE),
   remainder_sd = sd(res_decomp$random, na.rm = TRUE))
+
+# Swing within each year of the detrended series, first three and last three full years
+swing <- tapply(detrended, floor(time(detrended)), function(x) diff(range(x, na.rm = TRUE)))
+c(swing_2002_2004 = mean(swing[c("2002", "2003", "2004")]), swing_2023_2025 = mean(swing[c("2023", "2024", "2025")]))
 ```
 
-> **Components.** The trend matches the plot above: it rises from $\approx 15.2$ cents in 2002 to $\approx 17.2$ in 2009, eases to $\approx 16.3$ by 2021, and climbs to $\approx 17.7$ in 2026. The seasonal component is large and regular, from $\approx -0.73$ cents in January to $\approx +0.45$ in August, a swing of more than one cent, with prices above average from April to October. It explains $\approx 75\%$ of the variance left after the trend is removed. The remainder has a standard deviation of $\approx 0.23$ cents and is mostly noise. It shows some runs, a sign that the fixed seasonal pattern of classical decomposition does not fit every year exactly.
+> **Components.** The trend matches the plot above: it rises from $\approx 15.2$ cents in 2002 to $\approx 17.2$ in 2009, eases to $\approx 16.3$ by 2021, and climbs to $\approx 17.7$ in 2026. The seasonal component is large and regular, from $\approx -0.73$ cents in January to $\approx +0.45$ in August, a swing of more than one cent, with prices above average from April to October. It explains $\approx 75\%$ of the variance left after the trend is removed. The remainder has a standard deviation of $\approx 0.23$ cents and is mostly noise. It shows some runs, a sign that the fixed seasonal pattern of classical decomposition does not fit every year exactly. The swing within a year of the detrended series shrinks from $\approx 1.75$ cents on average in 2002 to 2004 to $\approx 1.12$ cents in 2023 to 2025, a change that a fixed seasonal pattern averages away.
 
 ### Lag plots and ACF
 
@@ -115,6 +119,39 @@ adf.test(res_all)
 ```
 
 > **ADF versus the ACF.** The ADF p value is $\approx 0.024$, so at the 5% level the test rejects a unit root and calls the series stationary. The ACF disagrees, because its slow decay and repeated yearly peaks are typical of a non stationary series. The two are not really in conflict. The ADF test here allows a linear trend, and it only checks for a unit root at lag 1, not for the yearly pattern, so it can call a series with strong seasonality stationary. This is why we look at seasonal differencing below and do not rely on ADF alone.
+
+### Henry Hub
+
+The second time varying series is the Henry Hub price. Its swings are larger when the price is high, as in 2005 to 2008, so its decomposition is multiplicative: observed = trend × seasonal × remainder.
+
+```{r}
+#| label: ts-hh-eda
+hh_decomp <- decompose(hh_all, type = "multiplicative")
+autoplot(hh_decomp) +
+  labs(title = "Classical Decomposition of the Henry Hub Price", x = "Year") +
+  theme_minimal()
+
+# Seasonal factor by calendar month, percent above or below normal
+round(setNames(100 * (hh_decomp$figure - 1), month.abb), 2)
+
+ggAcf(hh_all, lag.max = 48) +
+  labs(title = "ACF of the Henry Hub Price") +
+  theme_minimal()
+
+gglagplot(hh_all, lags = 12, do.lines = FALSE) +
+  labs(title = "Lag Plots of the Henry Hub Price") +
+  theme_minimal()
+
+# Stationarity of both series in levels
+sapply(list(residential = res_all, henry_hub = hh_all),
+       function(x) c(adf_p = adf.test(x)$p.value, kpss_p = kpss.test(x)$p.value))
+```
+
+> **Henry Hub components.** The trend carries the large peaks of 2005 and 2008 and a smaller rise around 2022, and settles at a much lower level after 2010. The seasonal factor is highest in January ($\approx 9.09\%$ above normal) and December ($\approx 5.73\%$) and lowest in March ($\approx -5.58\%$), so gas peaks in winter, the opposite of residential electricity. The remainder is mostly flat, with its two largest spikes in January 2026 and February 2021.
+>
+> **Henry Hub ACF and lag plots.** The ACF starts at $\approx 0.936$ at lag 1 and decays slowly, to $\approx 0.498$ at lag 24 and $\approx 0.231$ at lag 48, with no peak at 12 or 24 months. The lag plots are tightest at lag 1 and spread out after that, with no tightening at lag 12. Henry Hub is persistent, and its correlation shows no yearly cycle.
+>
+> **Stationarity in levels.** ADF rejects a unit root for both series (p values $\approx 0.0237$ for residential and $\approx 0.0222$ for Henry Hub), while KPSS rejects stationarity for both (its p value prints as 0.01, the smallest value it reports). Together with the slow ACF decay, this points to levels that are not stationary, which is why the models below difference the data.
 
 ### Is a log transformation needed?
 
@@ -420,4 +457,14 @@ tibble(month = seq(as.Date("2026-09-01"), by = "month", length.out = 24),
   summarise(mean = mean(mean), lo95 = mean(lo95), hi95 = mean(hi95))
 ```
 
-> **What the forecast says.** The model expects the real residential price to stay near its current high level, at an average of $\approx 17.39$ cents per kWh from September 2026 to August 2027 and $\approx 17.33$ the year after, slightly below the $\approx 17.67$ average of the last 12 months. The summer high and winter low continue, with forecast peaks near 17.7 cents in spring and late summer and lows near 16.7 to 16.8 cents in December and January. The forecast Henry Hub price rises gently from about \$2.7 to \$3.2, which adds very little because its coefficient is small. Uncertainty grows with the horizon. The 95% interval is about $\pm 0.78$ cents in the first year and about $\pm 1.14$ cents in the second, so a further rise or a fall back to the 2023 and 2024 level of about 16.9 cents are both plausible. The model has $d = 0$, so it pulls the price slowly back toward its recent level rather than extending the 2025 and 2026 climb. If the forces behind that climb continue, such as demand growth and grid investment, which are outside this model, the forecast is likely to be too low.
+> **What the forecast says.** The model expects the real residential price to stay near its current high level, at an average of $\approx 17.39$ cents per kWh from September 2026 to August 2027 and $\approx 17.33$ the year after, slightly below the $\approx 17.67$ average of the last 12 months. The summer high and winter low continue, with forecast peaks near 17.7 cents in spring and late summer and lows near 16.7 to 16.8 cents in December and January. The forecast Henry Hub price rises gently from about \$2.7 to \$3.2, which adds very little because its coefficient is small. Uncertainty grows with the horizon. The 95% interval is about $\pm 0.78$ cents in the first year and about $\pm 1.14$ cents in the second, so a further rise or a fall back to the 2023 and 2024 level of about 16.9 cents are both plausible. The model has $d = 0$, so it pulls the price slowly back toward its recent level rather than extending the 2025 and 2026 climb. If the forces behind that climb continue, which are outside this model, the forecast is likely to be too low.
+
+```{r}
+#| label: ts-bill
+# Monthly bill for an average home using 899 kWh a month, the EIA average for 2022
+kwh <- 899
+c(next_year = mean(fcast$mean[1:12]), past_year = mean(tail(y, 12)),
+  low95 = mean(fcast$lower[1:12, 2]), high95 = mean(fcast$upper[1:12, 2])) * kwh / 100
+```
+
+> **What it means for a bill.** For an average home using 899 kWh a month, the [EIA average for 2022](https://www.eia.gov/tools/faqs/faq.php?id=97&t=3), the forecast price works out to $\approx$ \$156.31 a month from September 2026 to August 2027, against $\approx$ \$158.84 over the past 12 months. The monthly 95% intervals average $\approx$ \$149.33 to $\approx$ \$163.29. This is a national average, and the hypothesis tests found that homes in high gas share states carry most of the risk from the next gas spike.
