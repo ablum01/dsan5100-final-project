@@ -1,0 +1,461 @@
+---
+title: "Slide Figures"
+subtitle: "Charts for the final presentation, built from the report code"
+format:
+  html:
+    toc: true
+    embed-resources: true
+    code-fold: true
+execute:
+  warning: false
+  message: false
+---
+
+Every chart in the presentation deck is made here. The setup chunk runs the report sections in order, so each chart uses the same objects and numbers as the report. Each chart is shown below and saved as a PNG in `slides/figures/` for the slides.
+
+Render from the project folder with `quarto render slides/slide_figures.qmd`. It runs the full report code first, so it takes a few minutes.
+
+```{r}
+#| label: setup
+#| include: false
+# Run from the project folder so the data paths in the sections work
+knitr::opts_knit$set(root.dir = normalizePath(".."))
+```
+
+```{r}
+#| label: run-sections
+#| include: false
+# Run every report section in order, quietly
+# The sections reuse chunk labels like setup, so allow duplicates while extracting their code
+options(knitr.duplicate.label = "allow")
+for (sec in c("01_data", "02_eda", "03_hypothesis", "04_timeseries", "06_bootstrap")) {
+  f <- tempfile(fileext = ".R")
+  knitr::purl(file.path("sections", paste0(sec, ".qmd")), output = f, documentation = 0, quiet = TRUE)
+  pdf(NULL)
+  capture.output(source(f, echo = FALSE, local = knitr::knit_global()))
+  dev.off()
+}
+dir.create("slides/figures", showWarnings = FALSE)
+```
+
+```{r}
+#| label: style
+# Deck colors and one shared theme
+NAVY <- "#002D50"
+TEAL <- "#1B8A9E"
+ORANGE <- "#C8701E"
+GRAY <- "#9CA09C"
+INK <- "#1F2933"
+
+th <- theme_minimal(base_size = 16, base_family = "Arial") +
+  theme(plot.title = element_blank(), panel.grid.minor = element_blank(),
+        axis.title = element_text(color = INK), axis.text = element_text(color = INK),
+        legend.position = "top", legend.title = element_blank(),
+        strip.text = element_text(face = "bold", size = 16, color = INK),
+        plot.margin = margin(4, 4, 4, 4))
+
+# Save a chart for the slides and show it here
+save_fig <- function(p, name, w, h) {
+  ggsave(file.path("slides/figures", name), p, width = w, height = h, dpi = 300, bg = "white")
+  p
+}
+```
+
+## Motivation
+
+```{r}
+#| label: gas-elec
+#| fig-width: 7.6
+#| fig-height: 4.4
+# Henry Hub on top, retail electricity by sector below, shared time axis
+p1 <- "Henry Hub natural gas ($ per million BTU)"
+p2 <- "Retail electricity, US average (cents per kWh)"
+us_d <- us %>% mutate(month = as.Date(month))
+gas_elec <- bind_rows(
+  tibble(panel = p1, month = us_d$month, series = "Henry Hub", value = us_d$hh_real),
+  tibble(panel = p2, month = us_d$month, series = "Residential", value = us_d$rprice_RES),
+  tibble(panel = p2, month = us_d$month, series = "Commercial", value = us_d$rprice_COM),
+  tibble(panel = p2, month = us_d$month, series = "Industrial", value = us_d$rprice_IND)) %>%
+  mutate(panel = factor(panel, levels = c(p1, p2)))
+end_labels <- gas_elec %>% filter(series != "Henry Hub") %>% group_by(panel, series) %>% slice_max(month, n = 1)
+
+p <- ggplot(gas_elec, aes(month, value, color = series)) +
+  geom_line(linewidth = 0.7) +
+  geom_text(data = end_labels, aes(label = series), hjust = 0, nudge_x = 120, size = 4.6, fontface = "bold") +
+  facet_wrap(~panel, ncol = 1, scales = "free_y") +
+  scale_color_manual(values = c("Henry Hub" = NAVY, Residential = ORANGE, Commercial = TEAL, Industrial = "#5B6670"),
+                     guide = "none") +
+  scale_x_date(limits = as.Date(c("2001-01-01", "2030-06-01")),
+               breaks = as.Date(paste0(seq(2000, 2025, 5), "-01-01")), date_labels = "%Y") +
+  labs(x = NULL, y = "2025 dollars") +
+  th + theme(strip.text = element_text(face = "bold", size = 14, color = INK, hjust = 0))
+save_fig(p, "gas_elec.png", 7.6, 4.4)
+```
+
+```{r}
+#| label: gas-share-years
+# Gas share of generation in 2001 and 2025, from the EDA section
+gas_trend %>% filter(year %in% c(2001, 2025))
+```
+
+## How a Response Is Measured
+
+```{r}
+#| label: timeline
+#| fig-width: 7.8
+#| fig-height: 2
+# Worked example: spike month September 2005, Texas residential price
+hh_at <- function(m) macro$hh_real[as.Date(macro$month) == as.Date(m)]
+tx_at <- function(m) dat$rprice_RES[dat$state == "TX" & as.Date(dat$month) == as.Date(m)]
+g_sep05 <- 100 * (hh_at("2005-09-01") - hh_at("2004-09-01")) / hh_at("2004-09-01")
+y_sep05 <- 100 * (tx_at("2006-03-01") - tx_at("2005-03-01")) / tx_at("2005-03-01")
+
+windows <- tibble(
+  y = c(2.2, 1),
+  x0 = as.Date(c("2004-09-01", "2005-03-01")), x1 = as.Date(c("2005-09-01", "2006-03-01")),
+  col = c("gas", "elec"),
+  lab = c("Step 1: Henry Hub gas price", "Step 2: Texas residential price"),
+  v0 = c(sprintf("$%.2f", hh_at("2004-09-01")), sprintf("%.2f¢", tx_at("2005-03-01"))),
+  v1 = c(sprintf("$%.2f", hh_at("2005-09-01")), sprintf("%.2f¢", tx_at("2006-03-01"))),
+  res = sprintf("+%.1f%%", c(g_sep05, y_sep05)))
+
+p <- ggplot(windows) +
+  annotate("segment", x = as.Date("2005-09-01"), xend = as.Date("2005-09-01"), y = 0.7, yend = 2.95,
+           linetype = "dashed", color = GRAY) +
+  annotate("text", x = as.Date("2005-09-01"), y = 3.15, label = "Spike month t = Sep 2005",
+           color = INK, size = 4.6, fontface = "bold") +
+  geom_segment(aes(x = x0, xend = x1, y = y, yend = y, color = col), linewidth = 2.2,
+               arrow = arrow(length = unit(0.12, "inches"), type = "closed")) +
+  geom_point(aes(x = x0, y = y, color = col), size = 3.5) +
+  geom_text(aes(x = x0, y = y + 0.32, label = v0, color = col), size = 4.6, fontface = "bold") +
+  geom_text(aes(x = x1, y = y + 0.32, label = v1, color = col), size = 4.6, fontface = "bold") +
+  geom_text(aes(x = x1 + 25, y = y, label = res, color = col), hjust = 0, size = 5.6, fontface = "bold") +
+  geom_text(aes(x = x0 - 25, y = y, label = lab, color = col), hjust = 1, size = 4.4) +
+  annotate("segment", x = as.Date("2004-07-01"), xend = as.Date("2006-05-01"), y = 0.7, yend = 0.7, color = GRAY) +
+  scale_color_manual(values = c(gas = NAVY, elec = ORANGE), guide = "none") +
+  scale_x_date(limits = as.Date(c("2003-10-01", "2006-08-01")),
+               breaks = as.Date(c("2004-09-01", "2005-03-01", "2005-09-01", "2006-03-01")),
+               labels = c("Sep 2004\nt − 12", "Mar 2005\nt − 6", "Sep 2005\nt", "Mar 2006\nt + 6")) +
+  scale_y_continuous(limits = c(0.7, 3.3), expand = c(0, 0)) +
+  labs(x = NULL, y = NULL) +
+  theme_minimal(base_size = 14, base_family = "Arial") +
+  theme(panel.grid = element_blank(), axis.text.y = element_blank(),
+        axis.text.x = element_text(color = INK, size = 12), plot.margin = margin(2, 2, 2, 2))
+save_fig(p, "timeline.png", 7.8, 2)
+
+# Values shown on the slide
+c(g_sep05 = g_sep05, y_sep05 = y_sep05,
+  tx_spike_mean = state_resp$spike_RES[state_resp$state == "TX"],
+  tx_other_mean = state_resp$other_RES[state_resp$state == "TX"])
+```
+
+## Hypothesis Tests
+
+```{r}
+#| label: h1-states
+#| fig-width: 6.6
+#| fig-height: 4.4
+# H1: each state's difference, after spikes minus after other months
+h1_diffs <- bind_rows(
+  tibble(sector = "Residential", d = state_resp$spike_RES - state_resp$other_RES),
+  tibble(sector = "Commercial", d = state_resp$spike_COM - state_resp$other_COM),
+  tibble(sector = "Industrial", d = state_resp$spike_IND - state_resp$other_IND)) %>%
+  mutate(sector = factor(sector, levels = c("Residential", "Commercial", "Industrial")))
+h1_means <- h1_diffs %>% group_by(sector) %>% summarise(d = mean(d))
+
+set.seed(1)
+p <- ggplot(h1_diffs, aes(sector, d)) +
+  geom_hline(yintercept = 0, linetype = "dashed", color = GRAY) +
+  geom_jitter(width = 0.18, height = 0, color = TEAL, alpha = 0.6, size = 2.4) +
+  geom_point(data = h1_means, color = ORANGE, size = 6, shape = 18) +
+  geom_text(data = h1_means, aes(label = sprintf("+%.1f", d)), nudge_x = 0.36, color = ORANGE, size = 6,
+            fontface = "bold") +
+  labs(x = NULL, y = "Extra growth after spikes\n(percentage points)") + th
+save_fig(p, "h1_states.png", 6.6, 4.4)
+```
+
+```{r}
+#| label: state-maps
+#| fig-width: 6
+#| fig-height: 4.6
+# Tile maps of gas share and residential response, using the grid from the H2 section
+map_theme <- theme_void(base_size = 15, base_family = "Arial") +
+  theme(legend.position = "bottom", legend.title = element_text(size = 13, color = INK),
+        legend.text = element_text(size = 12, color = INK), legend.key.width = unit(1.6, "cm"),
+        plot.margin = margin(2, 2, 2, 2))
+
+p_share <- ggplot(map_df, aes(col, -row)) +
+  geom_tile(aes(fill = 100 * gas_share), color = "white", linewidth = 1.2) +
+  geom_text(aes(label = state, color = gas_share > 0.3), size = 4.6, fontface = "bold") +
+  scale_fill_gradient(low = "#E4F2F5", high = NAVY, limits = c(0, 60), breaks = c(0, 20, 40, 60),
+                      labels = c("0", "20", "40", "60+"), oob = scales::squish, name = "Gas share of power (%)") +
+  scale_color_manual(values = c(`TRUE` = "white", `FALSE` = INK), guide = "none") +
+  coord_equal() + map_theme
+save_fig(p_share, "map_share.png", 6, 4.6)
+
+p_resp <- ggplot(map_df, aes(col, -row)) +
+  geom_tile(aes(fill = pmax(pmin(resp_RES, 9), -5)), color = "white", linewidth = 1.2) +
+  geom_text(aes(label = state, color = resp_RES > 5.5), size = 4.6, fontface = "bold") +
+  scale_fill_gradient2(low = "#4A7FA7", mid = "#F4F4F4", high = ORANGE, midpoint = 0, limits = c(-5, 9),
+                       breaks = c(-4, 0, 4, 8), name = "Residential price response (pp)") +
+  scale_color_manual(values = c(`TRUE` = "white", `FALSE` = INK), guide = "none") +
+  coord_equal() + map_theme
+save_fig(p_resp, "map_resp.png", 6, 4.6)
+```
+
+```{r}
+#| label: h2-box
+#| fig-width: 6.6
+#| fig-height: 4.4
+# H2: residential response by gas share group
+group_labels <- c(low = "Low gas share", middle = "Middle", high = "High gas share")
+box_df <- state_groups %>% mutate(grp = factor(group_labels[as.character(gas_group)], levels = group_labels))
+group_n <- table(box_df$grp)
+
+p <- ggplot(box_df, aes(grp, resp_RES, fill = grp == "High gas share")) +
+  geom_hline(yintercept = 0, linetype = "dashed", color = GRAY) +
+  geom_boxplot(outlier.shape = NA, width = 0.55, alpha = 0.35, color = INK) +
+  geom_jitter(aes(color = grp == "High gas share"), width = 0.12, height = 0, size = 2.4, alpha = 0.8) +
+  scale_fill_manual(values = c(`FALSE` = GRAY, `TRUE` = ORANGE), guide = "none") +
+  scale_color_manual(values = c(`FALSE` = NAVY, `TRUE` = ORANGE), guide = "none") +
+  scale_x_discrete(labels = paste0(names(group_n), "\n(", group_n, " states)")) +
+  labs(x = NULL, y = "Residential response\n(percentage points)") + th
+save_fig(p, "h2_box.png", 6.6, 4.4)
+```
+
+```{r}
+#| label: boot-intervals
+#| fig-width: 6.6
+#| fig-height: 3.9
+# Bootstrap: high minus low gas share difference with 95% intervals
+boot_df <- boot_gas_results %>%
+  mutate(sector = factor(c("Residential", "Commercial", "Industrial"),
+                         levels = rev(c("Residential", "Commercial", "Industrial"))))
+
+p <- ggplot(boot_df, aes(diff, sector)) +
+  geom_vline(xintercept = 0, linetype = "dashed", color = GRAY) +
+  geom_errorbar(aes(xmin = boot_low, xmax = boot_high), width = 0.18, orientation = "y", color = NAVY,
+                linewidth = 1.2) +
+  geom_point(size = 5, color = ORANGE) +
+  geom_text(aes(label = sprintf("+%.1f", diff)), vjust = -1.1, size = 5.5, color = ORANGE, fontface = "bold") +
+  scale_x_continuous(limits = c(-0.5, 8.5), breaks = 0:8) +
+  labs(x = "High minus low gas share states, response\n(percentage points, 95% bootstrap interval)", y = NULL) + th
+save_fig(p, "boot.png", 6.6, 3.9)
+```
+
+```{r}
+#| label: h3-bar
+#| fig-width: 6.2
+#| fig-height: 4.4
+# H3: most responsive sector by gas share group
+h3_df <- as.data.frame(h3_tab) %>%
+  mutate(gas_group = factor(group_labels[as.character(gas_group)], levels = group_labels),
+         top_sector = factor(c(RES = "Residential", COM = "Commercial", IND = "Industrial")[as.character(top_sector)],
+                             levels = c("Residential", "Commercial", "Industrial")))
+h3_totals <- h3_df %>% group_by(gas_group) %>% summarise(Freq = sum(Freq))
+
+p <- ggplot(h3_df, aes(gas_group, Freq, fill = top_sector)) +
+  geom_col(width = 0.6, color = "white") +
+  geom_text(aes(label = ifelse(Freq > 1, Freq, "")), position = position_stack(vjust = 0.5), color = "white",
+            size = 5.5, fontface = "bold") +
+  geom_text(data = h3_totals, aes(gas_group, Freq + 0.9, label = "1 residential"), inherit.aes = FALSE,
+            color = TEAL, size = 4.6, fontface = "bold") +
+  scale_fill_manual(values = c(Residential = TEAL, Commercial = GRAY, Industrial = NAVY)) +
+  labs(x = NULL, y = "Number of states") + th
+save_fig(p, "h3_bar.png", 6.2, 4.4)
+```
+
+## Time Series
+
+```{r}
+#| label: seasonal
+#| fig-width: 6.4
+#| fig-height: 4.6
+# Seasonal part of the classical decomposition for both series
+season_df <- bind_rows(
+  tibble(series = "Residential electricity (cents per kWh)", m = 1:12, v = res_decomp$figure),
+  tibble(series = "Henry Hub gas (% above or below normal)", m = 1:12, v = 100 * (hh_decomp$figure - 1))) %>%
+  mutate(series = factor(series, levels = unique(series)))
+
+p <- ggplot(season_df, aes(factor(month.abb[m], levels = month.abb), v, fill = v > 0)) +
+  geom_col(width = 0.7) +
+  geom_hline(yintercept = 0, color = INK) +
+  facet_wrap(~series, ncol = 1, scales = "free_y") +
+  scale_fill_manual(values = c(`TRUE` = ORANGE, `FALSE` = NAVY), guide = "none") +
+  labs(x = NULL, y = "Seasonal effect") + th
+save_fig(p, "seasonal.png", 6.4, 4.6)
+```
+
+```{r}
+#| label: acf-both
+#| fig-width: 6.4
+#| fig-height: 3.2
+# ACF of both series in levels
+bound <- 1.96 / sqrt(length(res_all))
+acf_df <- bind_rows(
+  tibble(series = "Residential", lag = 1:36, acf = acf(res_all, lag.max = 36, plot = FALSE)$acf[-1]),
+  tibble(series = "Henry Hub", lag = 1:36, acf = acf(hh_all, lag.max = 36, plot = FALSE)$acf[-1])) %>%
+  mutate(series = factor(series, levels = c("Residential", "Henry Hub")))
+
+p <- ggplot(acf_df, aes(lag, acf)) +
+  geom_hline(yintercept = c(-bound, bound), linetype = "dashed", color = TEAL) +
+  geom_hline(yintercept = 0, color = INK) +
+  geom_segment(aes(xend = lag, yend = 0), color = NAVY, linewidth = 1) +
+  facet_wrap(~series, nrow = 1) +
+  scale_x_continuous(breaks = c(1, 12, 24, 36)) +
+  labs(x = "Lag (months)", y = "Autocorrelation") + th
+save_fig(p, "acf.png", 6.4, 3.2)
+```
+
+```{r}
+#| label: diagnostics
+#| fig-width: 4.1
+#| fig-height: 3.4
+# Residual plot, residual ACF and QQ plot for a fitted model
+diag_figs <- function(model, prefix) {
+  r <- residuals(model)
+  rd <- tibble(t = as.numeric(time(r)), r = as.numeric(r))
+  racf <- tibble(lag = 1:36, acf = acf(r, lag.max = 36, plot = FALSE)$acf[-1])
+  st <- theme(plot.subtitle = element_text(face = "bold", size = 15, color = INK))
+  list(
+    save_fig(ggplot(rd, aes(t, r)) + geom_hline(yintercept = 0, color = GRAY) + geom_line(color = NAVY) +
+               labs(x = NULL, y = "Residual (cents per kWh)", subtitle = "Residuals over time") + th + st,
+             paste0(prefix, "_resid.png"), 4.1, 3.4),
+    save_fig(ggplot(racf, aes(lag, acf)) +
+               geom_hline(yintercept = c(-bound, bound), linetype = "dashed", color = TEAL) +
+               geom_hline(yintercept = 0) + geom_segment(aes(xend = lag, yend = 0), color = NAVY, linewidth = 1) +
+               scale_y_continuous(limits = c(-0.3, 0.3)) + scale_x_continuous(breaks = c(1, 12, 24, 36)) +
+               labs(x = "Lag (months)", y = "Autocorrelation", subtitle = "Residual ACF") + th + st,
+             paste0(prefix, "_acf.png"), 4.1, 3.4),
+    save_fig(ggplot(rd, aes(sample = r)) + stat_qq(color = NAVY, size = 1.4) + stat_qq_line(color = ORANGE) +
+               labs(x = "Normal quantiles", y = "Residual quantiles", subtitle = "Normal QQ plot") + th + st,
+             paste0(prefix, "_qq.png"), 4.1, 3.4))
+}
+
+# Final model, then the second candidate for the backup slide
+diag_figs(fit, "diag")
+diag_figs(m1, "bk_a")
+```
+
+```{r}
+#| label: cv-horizon
+#| fig-width: 6.6
+#| fig-height: 4.3
+# Rolling test: average absolute error by months ahead
+horizon_df <- cv_errors %>%
+  filter(model %in% c("Regression + SARIMA errors", "Naive", "Seasonal naive", "Drift")) %>%
+  group_by(model, horizon) %>%
+  summarise(MAE = mean(abs(error)), .groups = "drop") %>%
+  mutate(model = factor(ifelse(model == "Regression + SARIMA errors", "Our model", model),
+                        levels = c("Our model", "Naive", "Seasonal naive", "Drift")))
+
+p <- ggplot(horizon_df, aes(horizon, MAE, color = model, linewidth = model == "Our model")) +
+  geom_line() +
+  geom_point(size = 2) +
+  scale_color_manual(values = c("Our model" = ORANGE, Naive = NAVY, "Seasonal naive" = TEAL, Drift = GRAY)) +
+  scale_linewidth_manual(values = c(`TRUE` = 1.8, `FALSE` = 0.8), guide = "none") +
+  scale_x_continuous(breaks = 1:12) +
+  labs(x = "Months ahead", y = "Average forecast error\n(cents per kWh)") + th
+save_fig(p, "cv_horizon.png", 6.6, 4.3)
+```
+
+```{r}
+#| label: forecast
+#| fig-width: 7.6
+#| fig-height: 4.3
+# Final forecast with 80% and 95% intervals
+recent <- window(y, start = c(2018, 1))
+fc_df <- tibble(t = as.numeric(time(fcast$mean)), m = as.numeric(fcast$mean),
+                l80 = as.numeric(fcast$lower[, 1]), h80 = as.numeric(fcast$upper[, 1]),
+                l95 = as.numeric(fcast$lower[, 2]), h95 = as.numeric(fcast$upper[, 2]))
+
+p <- ggplot() +
+  geom_ribbon(data = fc_df, aes(t, ymin = l95, ymax = h95), fill = ORANGE, alpha = 0.15) +
+  geom_ribbon(data = fc_df, aes(t, ymin = l80, ymax = h80), fill = ORANGE, alpha = 0.25) +
+  geom_line(data = tibble(t = as.numeric(time(recent)), v = as.numeric(recent)), aes(t, v), color = NAVY,
+            linewidth = 0.8) +
+  geom_line(data = fc_df, aes(t, m), color = ORANGE, linewidth = 1.2) +
+  geom_vline(xintercept = 2026 + 8.5 / 12, linetype = "dashed", color = GRAY) +
+  annotate("text", x = 2026 + 9 / 12, y = 18.75, label = "Forecast", hjust = 0, color = ORANGE, size = 5.5,
+           fontface = "bold") +
+  scale_x_continuous(breaks = 2018:2028) +
+  labs(x = NULL, y = "Residential price\n(cents per kWh, 2025 dollars)") + th
+save_fig(p, "forecast.png", 7.6, 4.3)
+```
+
+## Backup Slides
+
+```{r}
+#| label: decomp-both
+#| fig-width: 5.6
+#| fig-height: 4.8
+# Full classical decomposition of each series
+decomp_fig <- function(d, title, file) {
+  df <- tibble(t = as.numeric(time(d$x)), Observed = as.numeric(d$x), Trend = as.numeric(d$trend),
+               Seasonal = as.numeric(d$seasonal), Remainder = as.numeric(d$random)) %>%
+    pivot_longer(-t, names_to = "component", values_to = "v") %>%
+    mutate(component = factor(component, levels = c("Observed", "Trend", "Seasonal", "Remainder")))
+  p <- ggplot(df, aes(t, v)) +
+    geom_line(color = NAVY, linewidth = 0.5, na.rm = TRUE) +
+    facet_wrap(~component, ncol = 1, scales = "free_y", strip.position = "left") +
+    labs(x = NULL, y = NULL, title = title) +
+    theme_minimal(base_size = 15, base_family = "Arial") +
+    theme(panel.grid.minor = element_blank(), axis.text = element_text(color = INK),
+          strip.placement = "outside", plot.title = element_text(face = "bold", size = 14, color = INK),
+          strip.text.y.left = element_text(angle = 90, hjust = 0.5, size = 12, face = "bold", color = INK))
+  save_fig(p, file, 5.6, 4.8)
+}
+decomp_fig(res_decomp, "Residential (additive, cents per kWh)", "bk_decomp_res.png")
+decomp_fig(hh_decomp, "Henry Hub (multiplicative, $ per million BTU)", "bk_decomp_hh.png")
+```
+
+```{r}
+#| label: lag-both
+#| fig-width: 9
+#| fig-height: 4.6
+# Lag plots at 1, 6 and 12 months for both series
+lag_df <- map_dfr(c(1, 6, 12), function(k) bind_rows(
+  tibble(series = "Residential", lag = paste("Lag", k), x = head(as.numeric(res_all), -k), y = tail(as.numeric(res_all), -k)),
+  tibble(series = "Henry Hub", lag = paste("Lag", k), x = head(as.numeric(hh_all), -k), y = tail(as.numeric(hh_all), -k)))) %>%
+  mutate(lag = factor(lag, levels = paste("Lag", c(1, 6, 12))),
+         series = factor(series, levels = c("Residential", "Henry Hub")))
+
+p <- ggplot(lag_df, aes(x, y)) +
+  geom_abline(linetype = "dashed", color = GRAY) +
+  geom_point(color = NAVY, alpha = 0.5, size = 1) +
+  facet_wrap(~series + lag, scales = "free", nrow = 2, labeller = function(l) label_value(l, multi_line = FALSE)) +
+  labs(x = "Price k months earlier", y = "Price this month",
+       caption = "Residential in cents per kWh, Henry Hub in dollars per million BTU, both in 2025 dollars") +
+  theme_minimal(base_size = 15, base_family = "Arial") +
+  theme(panel.grid.minor = element_blank(), axis.text = element_text(color = INK),
+        strip.text = element_text(face = "bold", size = 14, color = INK))
+save_fig(p, "bk_lag.png", 9, 4.6)
+```
+
+```{r}
+#| label: acf-pacf-diff
+#| fig-width: 9
+#| fig-height: 3.6
+# ACF and PACF of the regression residuals after one seasonal difference
+dd <- diff(res.fit, lag = 12)
+bound_dd <- 1.96 / sqrt(length(dd))
+cf_df <- bind_rows(
+  tibble(panel = "ACF", lag = 1:48, v = acf(dd, lag.max = 48, plot = FALSE)$acf[-1]),
+  tibble(panel = "PACF", lag = 1:48, v = pacf(dd, lag.max = 48, plot = FALSE)$acf[, 1, 1]))
+
+p <- ggplot(cf_df, aes(lag, v)) +
+  geom_hline(yintercept = c(-bound_dd, bound_dd), linetype = "dashed", color = TEAL) +
+  geom_hline(yintercept = 0, color = INK) +
+  geom_segment(aes(xend = lag, yend = 0), color = NAVY, linewidth = 1) +
+  facet_wrap(~panel, nrow = 1) +
+  scale_x_continuous(breaks = c(1, 12, 24, 36, 48)) +
+  labs(x = "Lag (months)", y = "Correlation") +
+  th + theme(strip.text = element_text(face = "bold", size = 14, color = INK, hjust = 0))
+save_fig(p, "bk_acf_pacf.png", 9, 3.6)
+```
+
+```{r}
+#| label: figure-list
+# Files written for the slides
+list.files("slides/figures")
+```

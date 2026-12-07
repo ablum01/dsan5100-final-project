@@ -30,6 +30,7 @@ To refresh the data, delete everything in `data/raw/` and render again. Retail p
 - `sections/04_timeseries.qmd`: time series EDA, regression on Henry Hub with SARIMA errors, benchmark comparison and a 24 month forecast
 - `sections/06_bootstrap.qmd`: bootstrap comparing high and low natural gas share states, and a summary table of all hypothesis tests
 - `sections/05_appendix.qmd`: H1 on the national monthly data, kept as a check
+- `slides/slide_figures.qmd`: every chart in the presentation deck, built from the report code. Render with `quarto render slides/slide_figures.qmd`, and the PNGs go to `slides/figures/`
 - `requirements.txt`: R packages to install before rendering
 - `data/`: cached raw pulls and the joined monthly dataset
 - `proposal/`: the submitted proposal
