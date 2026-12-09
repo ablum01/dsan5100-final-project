@@ -1,6 +1,6 @@
 # Natural Gas Prices and Retail Electricity Costs
 
-DSAN 5100 final project. We study how swings in natural gas prices affect retail electricity prices, and how the speed and size of the effect vary by state and sector.
+DSAN 5100 final project. We study how natural gas price spikes affect retail electricity prices, how the effect varies by state and customer sector, and what households can expect to pay over the next year. The written report is `paper/paper.pdf`, and this repository holds the full analysis behind it.
 
 Team: Anand Blum, Petra Chuenarrom, Marco Da Santos Manziano, Michael Taglia
 
@@ -12,8 +12,9 @@ Team: Anand Blum, Petra Chuenarrom, Marco Da Santos Manziano, Michael Taglia
    pkgs <- readLines("requirements.txt")
    install.packages(pkgs[!grepl("^#|^$", pkgs)])
    ```
-   `tseries` runs the ADF and KPSS tests, `seasonal` runs the X-11 decomposition (it installs the X-13 program it needs), `forecast` fits the ARIMA models and forecasts, and `astsa` runs the `sarima()` diagnostics.
-3. Render from the project folder: `quarto render gas_electricity_project.qmd`
+   `FSA` runs Dunn's test, `tseries` runs the ADF and KPSS tests, `seasonal` runs the X-11 decomposition (it installs the X-13 program it needs), `forecast` fits the ARIMA models and forecasts, and `astsa` runs the `sarima()` diagnostics.
+3. Render the full analysis from the project folder: `quarto render gas_electricity_project.qmd`
+4. Render the paper: `quarto render paper/paper.qmd --to pdf`. The paper runs the section files, so every number in it comes from the analysis. It needs LaTeX, which Quarto can install with `quarto install tinytex`.
 
 If rendering fails with a "file not found" error, check that the terminal is in the project folder, since data paths like `data/raw/` are relative.
 
@@ -23,7 +24,8 @@ To refresh the data, delete everything in `data/raw/` and render again. Retail p
 
 ## Layout
 
-- `gas_electricity_project.qmd`: main document, pulls in the section files
+- `paper/paper.qmd`: the final report, rendered to `paper/paper.pdf`, with its references in `paper/references.bib`
+- `gas_electricity_project.qmd`: the full analysis with all code and output, pulls in the section files
 - `sections/01_data.qmd`: data pull, cleaning, inflation adjustment, join
 - `sections/02_eda.qmd`: general exploratory analysis and findings
 - `sections/03_hypothesis.qmd`: spike definition, state responses, H1, H2 with state maps, and H3

@@ -1,0 +1,650 @@
+---
+title: "Natural Gas Price Spikes and Retail Electricity Prices"
+subtitle: "Price responses by state and customer sector, and a forecast of residential prices, 2001 to 2026"
+author: "Anand Blum, Petra Chuenarrom, Marco Da Santos Manziano, Michael Taglia"
+date: "2026-12-10"
+date-format: "MMMM D, YYYY"
+format:
+  pdf:
+    documentclass: article
+    papersize: letter
+    geometry: margin=1in
+    fontsize: 11pt
+    number-sections: true
+    colorlinks: true
+    fig-pos: "!htb"
+    tbl-pos: "H"
+    include-in-header:
+      text: |
+        \usepackage{float}
+        \usepackage{booktabs}
+        \usepackage{placeins}
+        \usepackage{needspace}
+        \floatplacement{table}{H}
+bibliography: references.bib
+link-citations: true
+execute:
+  echo: false
+  warning: false
+  message: false
+---
+
+```{r}
+#| label: setup
+#| include: false
+# Run from the project folder so the data paths in the sections work
+knitr::opts_knit$set(root.dir = normalizePath(".."))
+```
+
+```{r}
+#| label: run-sections
+#| include: false
+# Run the report sections in order so every number below comes from the analysis
+options(knitr.duplicate.label = "allow")
+for (sec in c("01_data", "02_eda", "03_hypothesis", "04_timeseries", "06_bootstrap")) {
+  f <- tempfile(fileext = ".R")
+  knitr::purl(file.path("sections", paste0(sec, ".qmd")), output = f, documentation = 0, quiet = TRUE)
+  pdf(NULL)
+  capture.output(source(f, echo = FALSE, local = knitr::knit_global()))
+  dev.off()
+}
+```
+
+```{r}
+#| label: numbers
+#| include: false
+# Format a number with d decimals
+f <- function(x, d = 2) formatC(round(x, d), format = "f", digits = d)
+fp <- function(p, d = 3) if (p < 0.001) "< 0.001" else paste("\\approx", f(p, d))
+fp4 <- function(p) paste("\\approx", f(p, 4))
+
+# Data and EDA
+share01 <- gas_trend$gas_share[gas_trend$year == 2001]
+share25 <- gas_trend$gas_share[gas_trend$year == 2025]
+vol_hh <- sd(yoy(train$hh_real), na.rm = TRUE)
+vol_res <- sd(yoy(train$rprice_RES), na.rm = TRUE)
+n_spike <- sum(h1$spike)
+n_runs <- sum(diff(c(0, h1$spike)) == 1)
+
+# H1, with the main test chosen by Shapiro-Wilk
+h1r <- h1_state_results %>%
+  mutate(main_test = ifelse(shapiro_p < 0.05, "Wilcoxon", "Paired t"),
+         main_p = ifelse(shapiro_p < 0.05, wilcoxon_p, t_p))
+h1v <- function(s, col) h1r[[col]][h1r$sector == s]
+
+# H2
+h2_shapiro <- shapiro.test(residuals(h2_fit))$p.value
+h2_levene <- car::leveneTest(resp_RES ~ gas_group, data = state_groups)$`Pr(>F)`[1]
+h2_kw <- kruskal.test(resp_RES ~ gas_group, data = state_groups)
+h2_dunn <- FSA::dunnTest(resp_RES ~ gas_group, data = state_groups, method = "holm")$res
+dunn_p <- function(a, b) h2_dunn$P.adj[h2_dunn$Comparison %in% c(paste(a, "-", b), paste(b, "-", a))]
+h2_anova <- summary(h2_fit)[[1]]
+h2_anova_p <- h2_anova[["Pr(>F)"]][1]
+grp <- state_groups %>%
+  group_by(gas_group) %>%
+  summarise(n = n(), lo = min(gas_share), hi = max(gas_share), resp = mean(resp_RES),
+            spike = mean(spike_RES), other = mean(other_RES), pos = sum(resp_RES > 0))
+gv <- function(g, col) grp[[col]][grp$gas_group == g]
+spear <- cor.test(state_groups$gas_share, state_groups$resp_RES, method = "spearman", exact = FALSE)
+tx <- state_groups[state_groups$state == "TX", ]
+
+# H3
+h3_expected <- suppressWarnings(chisq.test(h3_tab))$expected
+h3_fisher <- fisher.test(h3_tab)$p.value
+ind_top <- sum(h3_tab[, "IND"])
+# Monte Carlo chi-square p value, same seed and draws as the report
+set.seed(123)
+h3_sim <- chisq.test(h3_tab, simulate.p.value = TRUE, B = 100000)$p.value
+
+# Bootstrap
+bv <- function(s, col) boot_gas_results[[col]][boot_gas_results$sector == c(Residential = "RES", Commercial = "COM", Industrial = "IND")[[s]]]
+
+# Time series
+adf_res <- adf.test(res_all)$p.value
+adf_hh <- adf.test(hh_all)$p.value
+x11_sw <- tapply(series(x11_res, "d10"), floor(time(series(x11_res, "d10"))), function(x) diff(range(x)))
+bc_lambda <- BoxCox.lambda(res_all)
+seas_share <- 1 - var(res_decomp$random, na.rm = TRUE) / var(detrended, na.rm = TRUE)
+rem_sd <- sd(res_decomp$random, na.rm = TRUE)
+# Standard deviation of monthly changes by five year block, from the log check
+sd_block <- tapply(diff_raw, floor(time(diff_raw) / 5) * 5, sd)
+# Candidate A, the lowest AIC model
+lb_a <- Box.test(residuals(m1), lag = 24, type = "Ljung-Box", fitdf = 4)$p.value
+sw_a <- shapiro.test(residuals(m1))$p.value
+aa_res <- auto.arima(res.fit)
+coef_t <- coef(fit) / sqrt(diag(fit$var.coef))
+coef_p <- 2 * pnorm(-abs(coef_t))
+lb_p <- Box.test(residuals(fit), lag = 24, type = "Ljung-Box", fitdf = 3)$p.value
+sw_p <- shapiro.test(residuals(fit))$p.value
+m1_p <- 2 * pnorm(-abs(coef(m1) / sqrt(diag(m1$var.coef))))
+cv <- function(m, col) cv_acc[[col]][cv_acc$model == m]
+n_origins <- length(origins)
+
+# Forecast and bill
+kwh <- 899
+fc_mean <- as.numeric(fcast$mean)
+fc_lo <- as.numeric(fcast$lower[, 2])
+fc_hi <- as.numeric(fcast$upper[, 2])
+bill <- function(x) x * kwh / 100
+```
+
+# Introduction
+
+Electricity bills have become a household budgeting concern. After a decade in which retail electricity prices roughly kept pace with inflation, they have risen faster than inflation since 2022 [@eia2025prices]. In 2022 alone, the average residential electricity bill rose about 5% after adjusting for inflation. The U.S. Energy Information Administration (EIA) traced the increase to more extreme temperatures and to higher fuel costs at power plants, which were passed along to residential customers [@eia2023bills]. These increases do not fall evenly: about a quarter of U.S. households, and two thirds of low income households, spend more than 6% of their income on utility bills, according to a 2020 assessment [@aceee2020]. Understanding what drives sudden changes in electricity prices is therefore a practical question for millions of households.
+
+Natural gas sits at the center of that question. It is now the largest single source of electricity in the United States, producing about 43% of utility scale generation in 2023 [@eiaFAQgen], and its role in power generation has grown steadily over the past two decades. Natural gas is also one of the most volatile commodities in the energy system. Supply disruptions and extreme weather can push prices up sharply within days: during the February 2021 winter storm in the central United States, the Henry Hub spot price, the national benchmark for natural gas, rose to nearly \$24 per million BTU, its highest real daily price since 2003 [@eia2022gas]. Earlier spikes followed Hurricane Katrina in 2005 and the commodity boom of 2008, and another followed the war in Ukraine in 2022.
+
+How a spike in the gas market reaches an electricity bill depends on how electricity is priced. The cost of generating electricity is the largest component of its price, and higher fuel prices, especially for natural gas, can raise the cost of generation [@eiaFactors]. In states where every part of the electricity bill is regulated, changes in generation costs are often passed through to customers relatively quickly through mechanisms such as fuel cost adjustments [@eia2024summer]. Other states regulate the prices for transmission and distribution but leave generation prices unregulated [@eiaFactors]. The result is that the same national gas shock can reach customers at different speeds and to different degrees, depending on where they live, how much of their state's power comes from gas, and whether they are residential, commercial or industrial customers.
+
+These differences matter to several groups. Households need to know whether a spike in gas prices today means a higher electricity bill in the months ahead, and how large that increase might be. Businesses and industrial customers, whose energy costs are a direct input to production, need the same information for planning. Utilities and state regulators decide how much generation to build around natural gas and how quickly fuel costs should flow through to rates, and those choices determine how exposed their customers are to the next spike.
+
+This project asks: **How do natural gas price spikes affect retail electricity prices, how does the effect vary by state and customer sector, and what can households expect to pay for electricity over the next year?** We first ask whether electricity prices rise faster after gas price spikes, which customers feel it most and where it is strongest, and then turn to what households can expect to pay over the next year. Section 2 describes the data and methods, Section 3 presents the results, and Section 4 summarizes what they mean for households and policy makers.
+
+# Analysis and Statistical Methods
+
+## About the Data
+
+We combine four public monthly data sources (@tbl-data). Retail electricity prices and electricity generation by fuel come from the EIA Electricity Data Browser through the EIA Open Data API [@eiaBrowser]. The Henry Hub natural gas spot price comes from EIA's monthly price series [@eiaHenryHub], and the Consumer Price Index for All Urban Consumers comes from the Bureau of Labor Statistics [@blsCPI].
+
+| Source | Variables used | One row |
+|:--|:--|:--|
+| EIA retail sales | Average price, cents per kWh, residential, commercial and industrial | State, month and sector |
+| EIA net generation | Total generation and natural gas generation | State, month and fuel |
+| EIA Henry Hub | Spot price, dollars per million BTU | Month |
+| BLS CPI | All items index | Month |
+
+: Data sources. {#tbl-data}
+
+### Preparation and Cleaning
+
+The sources overlap from January 2001 to August 2026, so the joined data covers that window: one row per state and month, 50 states by 308 months, or `r format(nrow(dat), big.mark = ",")` rows. Washington, D.C., census divisions and the U.S. total are dropped from the state data, and the national series comes from EIA's U.S. average. The most recent months are preliminary in EIA's data and may be revised, but we keep them so the series is as long as possible. Alaska has no residential price for August and September 2016, and those two months stay missing. For each state, the gas share is its total natural gas generation divided by its total generation over the hypothesis test window described below.
+
+A price is flagged as a possible outlier when it jumps by more than 20% in one month and reverses by more than 20% the next. Flagged values are kept, because several are real events, such as Texas during the February 2021 storm, and removing them would remove the shocks we want to study.
+
+### Inflation Adjustment
+
+Nominal prices rise with general inflation, and several of the largest gas spikes happened in high inflation years. To keep inflation from looking like a gas effect, every price is converted to 2025 dollars by dividing by the CPI rescaled so that its 2025 average equals one. BLS did not publish the CPI for October 2025 because of the federal government shutdown, so that month is filled by linear interpolation between September and November.
+
+### Time Windows
+
+The hypothesis tests in Part 1 use January 2001 to August 2025, a window set at the start of the project when the last 12 months were reserved as a forecast holdout. The time series model in Part 2 was later evaluated with a rolling forecast test over every month instead (@sec-part2), so it uses all months through August 2026.
+
+### Data Use and Ethics
+
+All four sources are public, aggregate statistics published by federal agencies, and none of them describe individual people or households. Because the analysis is observational, we describe associations and avoid causal claims, and we report the test that did not reject its null hypothesis alongside those that did.
+
+## Part 1: How States Respond to Gas Spikes {#sec-part1}
+
+### Measuring a State's Response
+
+Every hypothesis test in Part 1 uses one number per state, its response to gas spikes. It is built in three steps, with $t$ a month, $s$ a state, $HH$ the real Henry Hub price and $P$ the real retail price. @fig-timeline walks through the first two steps for one spike month and one state.
+
+1. **Spike months.** For each month, Henry Hub growth on a year earlier is
+$$g(t) = 100 \times \frac{HH(t) - HH(t-12)}{HH(t-12)}.$$
+A month is a spike month if $g(t)$ is above the 90th percentile of all months in the test window, which is $\approx$ `r f(spike_cut, 1)`%. This gives `r n_spike` spike months, which fall into `r n_runs` separate episodes.
+
+2. **Growth six months later.** For each state and month, the year over year growth in the retail price measured six months after month $t$ is
+$$y(s, t) = 100 \times \frac{P(s, t+6) - P(s, t-6)}{P(s, t-6)}.$$
+Comparing the same calendar month a year apart removes the seasonal cycle. The six month lag was set before the hypothesis tests, from the intuition that retail rates take several months to catch up with fuel costs. Fixing it in advance, rather than trying several lags and keeping the one that fit best, keeps the choice of lag from biasing the tests.
+
+3. **Response.** The state's response is its average growth after spike months minus its average growth after all other months,
+$$R(s) = \overline{y}(s, \text{spike}) - \overline{y}(s, \text{other}).$$
+The average after other months is the state's normal baseline, so $R(s) > 0$ means prices grow faster after gas spikes. The response is computed separately for each sector.
+
+![Worked example of the measure. September 2005, after Hurricane Katrina, is a spike month because Henry Hub rose sharply on a year earlier (step 1). The Texas residential price is then compared six months before and six months after it (step 2).](../slides/figures/timeline.png){#fig-timeline width=75%}
+
+We use states rather than months as the unit of analysis. A test on monthly data would treat each month as an independent observation, but spike months come in clusters and year over year windows overlap, so neighboring months are strongly related and p values would be too small. Using one response per state gives 50 observations per sector.
+
+### H1: Do Prices Grow Faster After Spikes?
+
+Each state contributes a pair of averages, after spike months and after other months, so H1 is a paired comparison on the 50 differences $R(s)$, with $H_0: \mu_R = 0$ against $H_1: \mu_R > 0$ for each sector. The paired t test assumes the differences are roughly normal, which we check with QQ plots and the Shapiro-Wilk test. Where normality is rejected, the Wilcoxon signed rank test, which uses the ranks of the differences and is not driven by a few extreme states, is the main test. A bootstrap interval for the mean difference, from resampling states with replacement, is reported as a check.
+
+### H2: Do States That Rely More on Gas Respond More Strongly?
+
+States are ranked by gas share and split into thirds: low, middle and high. With $H_0$ that the mean residential response is equal in all three groups, the planned test was a one way ANOVA, which assumes normal residuals and equal variances. We check these with the Shapiro-Wilk test and Levene's test. If normality fails, the Kruskal-Wallis test, which compares ranks across groups, is the main test, followed by Dunn's test to find which pairs of groups differ. Because Dunn's test makes three pairwise comparisons, its p values are adjusted with the Holm method to keep the overall false positive rate at 5%. ANOVA with Tukey's HSD is kept as a check. A Spearman rank correlation between gas share and response summarizes the same relationship without groups.
+
+### Bootstrap: How Large Is the Gap?
+
+As a follow up to H2, which compares ranks and covers residential prices only, the bootstrap measures the size of the high minus low difference in every sector without assuming normal data. States are split at the median gas share (25 and 25), and the difference in average response, high minus low, is bootstrapped by resampling states with replacement within each group 10,000 times. The middle 95% of the resampled differences gives the interval.
+
+### H3: Does the Most Responsive Sector Depend on Gas Share?
+
+For each state, the most responsive sector is the one with the largest response. Counting states by gas share group and top sector gives a 3 by 3 table, and $H_0$ is that the two are independent. The chi-square test of independence relies on expected counts of at least 5. Where that fails, Fisher's exact test is the main test, with a simulated chi-square p value as a check.
+
+## Part 2: Forecasting What Households Will Pay {#sec-part2}
+
+Part 2 moves from 50 state responses to two national monthly series, the residential price and the Henry Hub price, and forecasts the residential price, which is what households pay.
+
+### Exploring the Two Series
+
+We describe trend, seasonality and unusual months, and decompose each series. Classical decomposition splits a series into trend, a fixed seasonal pattern and a remainder. X-11, introduced in class as an improvement, lets the seasonal pattern change over time, which matters if the yearly cycle has changed. Lag plots and the ACF show how strongly each series depends on its own past. Stationarity is tested with the augmented Dickey-Fuller (ADF) test, whose null is a unit root, and with the KPSS test, which was not covered in class and whose null is stationarity. A log transformation is considered only if the spread of the series grows with its level, judged from the differenced series before and after a log and from the Box-Cox $\lambda$.
+
+### Regression with SARIMA Errors
+
+We model the residential price as a regression on the Henry Hub price six months earlier, with seasonal ARIMA (SARIMA) errors. The regression part links electricity to gas at the same lag as the hypothesis tests, and the SARIMA part captures the price's own persistence and yearly cycle. The differencing orders come from the tests above, and candidate orders come from the ACF and PACF of the differenced series. We then fit every SARIMA error model with up to three ordinary and two seasonal terms of each kind and compare them by AIC and BIC, check the result against `auto.arima()`, and run full diagnostics with `sarima()` on the two leading candidates: residual plots, residual ACF, Ljung-Box tests, normal QQ plots and the coefficient t table. Regression with ARIMA errors goes beyond the plain ARIMA models covered in class.
+
+### Model Versus Benchmark Evaluation
+
+The model is compared with four benchmark methods: the historical mean, naive (next month equals this month), seasonal naive (same month last year) and drift (the last value plus the average monthly change). Rather than relying on a single holdout year, we use a rolling forecast test, which also goes beyond class methods: starting in December 2014, every method is refit on the months up to that point and forecasts the next 12 months, and the origin moves forward one month at a time. Forecasts of Henry Hub beyond the observed months come from its own ARIMA model, so the test never uses future gas prices. Accuracy is measured with MAE and MSE. Model orders were chosen on the full series and the coefficients are refit at every origin. The final model, fit on all months, forecasts the next year, and we translate the forecast into a monthly bill for an average residential customer who buys 899 kWh a month from their utility, EIA's figure for 2022 [@eiaFAQuse].
+
+# Results
+
+## Gas Prices, Electricity Prices and Gas Reliance
+
+Natural gas prices are far more volatile than retail electricity prices (@fig-gas-elec). The largest gas price swings line up with real events: Hurricane Katrina in 2005, the 2008 price peak, Winter Storm Uri in February 2021 and the war in Ukraine in 2022, while the shale gas boom after 2009 pushed gas to a fraction of its 2008 level. These events give the context for the rest of the paper: the spike months tested in Part 1 include the months after Katrina, Winter Storm Uri and the start of the war in Ukraine, and the same events shape the series modeled in Part 2. Over the hypothesis test window, the standard deviation of year over year change is $\approx$ `r f(vol_hh, 1)`% for Henry Hub against $\approx$ `r f(vol_res, 1)`% for residential electricity. Electricity prices rose through the 2000s, when gas was expensive, drifted down during the shale boom and reached new highs in 2025 and 2026 even though gas is cheap again, so not every rise traces back to gas. Residential prices also follow a regular seasonal cycle that peaks in summer. At the same time, natural gas grew from $\approx$ `r f(100 * share01, 1)`% of the electricity generated in the 50 states in 2001 to $\approx$ `r f(100 * share25, 1)`% in 2025, so more of the grid is exposed to gas price swings.
+
+```{r}
+#| label: fig-gas-elec
+#| fig-cap: "Henry Hub natural gas price (top) and US average retail electricity price by sector (bottom), monthly, January 2001 to August 2026, in 2025 dollars. Shaded bands mark the events named in the text."
+#| fig-width: 7.5
+#| fig-height: 4.3
+#| out-width: 78%
+# Henry Hub on top, retail prices by sector below, events from the time series section shaded
+p1 <- "Henry Hub natural gas ($ per million BTU)"
+p2 <- "Retail electricity, US average (cents per kWh)"
+us_d <- us %>% mutate(month = as.Date(month))
+gas_elec <- bind_rows(
+  tibble(panel = p1, month = us_d$month, series = "Henry Hub", value = us_d$hh_real),
+  tibble(panel = p2, month = us_d$month, series = "Residential", value = us_d$rprice_RES),
+  tibble(panel = p2, month = us_d$month, series = "Commercial", value = us_d$rprice_COM),
+  tibble(panel = p2, month = us_d$month, series = "Industrial", value = us_d$rprice_IND)) %>%
+  mutate(panel = factor(panel, levels = c(p1, p2)))
+end_labels <- gas_elec %>% filter(series != "Henry Hub") %>% group_by(panel, series) %>% slice_max(month, n = 1)
+
+# Short event labels, shown in the top panel only
+ev <- ts_events %>% mutate(short = c("Katrina", "2008 peak", "Shale boom", "COVID", "Uri", "Ukraine war"))
+ev_lab <- ev %>% mutate(panel = factor(p1, levels = c(p1, p2)))
+
+ggplot(gas_elec, aes(month, value, color = series)) +
+  geom_rect(data = ev, aes(xmin = start, xmax = end, ymin = -Inf, ymax = Inf),
+            inherit.aes = FALSE, fill = "grey85", alpha = 0.6) +
+  geom_line(linewidth = 0.5) +
+  geom_text(data = ev_lab, aes(x = start, y = Inf, label = short), inherit.aes = FALSE,
+            angle = 90, hjust = 1.05, vjust = -0.3, size = 2.6, color = "grey30") +
+  geom_text(data = end_labels, aes(label = series), hjust = 0, nudge_x = 120, size = 3, fontface = "bold") +
+  facet_wrap(~panel, ncol = 1, scales = "free_y") +
+  scale_color_manual(values = c("Henry Hub" = "#002D50", Residential = "#C8701E", Commercial = "#1B8A9E",
+                                Industrial = "#5B6670"), guide = "none") +
+  scale_x_date(limits = as.Date(c("2001-01-01", "2029-06-01")),
+               breaks = as.Date(paste0(seq(2000, 2025, 5), "-01-01")), date_labels = "%Y") +
+  labs(x = NULL, y = "2025 dollars") +
+  theme_minimal(base_size = 10) +
+  theme(panel.grid.minor = element_blank(), strip.text = element_text(face = "bold", hjust = 0))
+```
+
+## Part 1: How States Respond to Gas Spikes
+
+### H1: Electricity Prices Grow Faster After Gas Spikes
+
+Across the 50 states, prices grew faster after gas spikes in every sector (@fig-h1, @tbl-h1). The Shapiro-Wilk test rejected normality of the differences for residential and industrial, so the Wilcoxon signed rank test is the main test for those sectors and the paired t test for commercial. All three reject $H_0$. The industrial response is largest, $\approx$ `r f(h1v("IND", "mean_diff"), 1)` percentage points (pp), and positive in `r h1v("IND", "n_positive")` of 50 states. The residential response is the smallest, $\approx$ `r f(h1v("RES", "mean_diff"), 1)` pp in `r h1v("RES", "n_positive")` of 50 states, and only just below the 5% level. In plain terms, six months after a spike residential prices were on average $\approx$ `r f(mean(state_resp$spike_RES), 1)`% higher than a year earlier, against $\approx$ `r f(mean(state_resp$other_RES), 1)`% after other months.
+
+![Each state's response to gas spikes by sector. Each dot is one state, and the diamond is the average across the 50 states.](../slides/figures/h1_states.png){#fig-h1 width=55%}
+
+```{r}
+#| label: tbl-h1
+#| tbl-cap: "H1 results by sector: average state response, main test chosen by Shapiro-Wilk, and a bootstrap 95% interval for the mean."
+h1r %>%
+  transmute(Sector = c(RES = "Residential", COM = "Commercial", IND = "Industrial")[sector],
+            `Mean (pp)` = f(mean_diff, 2),
+            `Above 0` = paste(n_positive, "of 50"),
+            `Shapiro p` = f(shapiro_p, 3),
+            `Test used` = main_test,
+            `p value` = ifelse(main_p < 0.001, "< 0.001", f(main_p, 3)),
+            `Bootstrap 95% CI` = paste0("(", f(boot_low, 2), ", ", f(boot_high, 2), ")")) %>%
+  knitr::kable(format = "latex", booktabs = TRUE, linesep = "", align = "lrrrlrr")
+```
+
+### Where the Response Is Largest
+
+A small national average can hide large differences between states. @fig-maps places each state on a tile grid: the states that generate the most power from gas, such as Texas, Louisiana, Florida, Massachusetts and Rhode Island, are mostly the states with the largest residential response, while the low gas states of the Plains and Mountain West, such as North Dakota, South Dakota and Wyoming, show no faster growth. Among the 16 high gas share states, `r gv("high", "pos")` have a positive response, against `r gv("low", "pos")` of the 17 low gas share states, and the Spearman rank correlation between gas share and response is $\approx$ `r f(spear$estimate, 2)` (p $`r fp(spear$p.value)`$). Two states break the pattern: New Hampshire has the largest response with a middle gas share, and Hawaii responds strongly with no gas generation at all.
+
+::: {#fig-maps layout-ncol=2}
+
+![Gas share of generation, 2001 to August 2025](../slides/figures/map_share.png){#fig-map-share}
+
+![Residential response to gas spikes (pp)](../slides/figures/map_resp.png){#fig-map-resp}
+
+Gas reliance and residential response by state, one tile per state.
+:::
+
+### H2: High Gas Share States Show a Larger Response
+
+The three gas share groups have `r gv("low", "n")`, `r gv("middle", "n")` and `r gv("high", "n")` states (@fig-h2). Levene's test shows no evidence of unequal variances (p $`r fp(h2_levene)`$), but Shapiro-Wilk rejects normality of the ANOVA residuals (p $`r fp(h2_shapiro)`$), driven by New Hampshire and Hawaii. Following the plan, Kruskal-Wallis is the main test, and it rejects equal groups (p $`r fp4(h2_kw$p.value)`$). Dunn's test with the Holm adjustment finds that the high group differs from both the low group (p $`r fp4(dunn_p("low", "high"))`$) and the middle group (p $`r fp(dunn_p("middle", "high"))`$), while low and middle do not differ (p $`r fp(dunn_p("low", "middle"))`$). The ANOVA check agrees ($F \approx$ `r f(h2_anova[["F value"]][1], 2)`, p $`r fp(h2_anova_p)`$). The mean residential response is $\approx$ `r f(gv("low", "resp"), 3)` pp in the low group, `r f(gv("middle", "resp"), 3)` in the middle group and `r f(gv("high", "resp"), 3)` in the high group. In the high group, six months after a spike residential prices were $\approx$ `r f(gv("high", "spike"), 2)`% higher than a year earlier, against $\approx$ `r f(gv("high", "other"), 2)`% after other months. In Texas, for example, the figures are $\approx$ `r f(tx$spike_RES, 2)`% after spikes and $\approx$ `r f(tx$other_RES, 2)`% otherwise.
+
+![Residential response by gas share group. Each dot is one state.](../slides/figures/h2_box.png){#fig-h2 width=50%}
+
+### Bootstrap: Size of the High Minus Low Gap
+
+H2 shows that the residential response differs between groups but not by how much. As a follow up, the bootstrap measures the gap in percentage points and checks whether it holds in every sector (@fig-boot). Splitting at the median gas share, high gas share states respond more than low gas share states by $\approx$ `r f(bv("Residential", "diff"), 4)` pp for residential, `r f(bv("Commercial", "diff"), 4)` for commercial and `r f(bv("Industrial", "diff"), 4)` for industrial, and every 95% interval excludes zero (residential `r f(bv("Residential", "boot_low"), 4)` to `r f(bv("Residential", "boot_high"), 4)`). H2 uses thirds and the bootstrap a median split, so the residential gaps differ slightly between the two.
+
+![High minus low gas share difference in response by sector, with 95% bootstrap intervals.](../slides/figures/boot.png){#fig-boot width=50%}
+
+### H3: Industrial Responds Most Regardless of Gas Share
+
+For H3, `r sum(h3_expected < 5)` of the 9 expected counts are below 5, and the residential column has expected counts of about 1, so the chi-square approximation is unreliable and Fisher's exact test is the main test. It does not reject independence (p $\approx$ `r f(h3_fisher, 3)`), and the simulated chi-square p value agrees (p $\approx$ `r f(h3_sim, 3)`). Industrial is the most responsive sector in `r ind_top` of 50 states, with nearly the same split in every gas share group (@fig-h3 in the Appendix).
+
+### Summary of the Hypothesis Tests
+
+@tbl-tests summarizes the four tests. Together they show that electricity prices grow faster after gas spikes in every sector, that the increase is larger in states that rely more on gas, and that industrial prices respond the most in most states whatever their gas share.
+
+| Question | Test | Result | In plain words |
+|:--|:--|:--|:--|
+| H1: Do prices grow faster after spikes? | Paired t, Wilcoxon where not normal | Reject $H_0$ in all three sectors | Yes, most for industrial |
+| H2: Does the residential response differ by gas share? | Kruskal-Wallis with Dunn and Holm | Reject $H_0$, high differs from low and middle | High gas share states respond most |
+| H2 follow up: how large is the high minus low gap? | Bootstrap, 10,000 resamples of states | Every 95% interval above 0 | The gap holds in every sector |
+| H3: Does the top sector depend on gas share? | Fisher's exact test, simulated chi-square | Fail to reject $H_0$ | Industrial leads in most states |
+
+: Summary of the hypothesis tests. Every test uses the state as the unit. {#tbl-tests}
+
+## Part 2: Forecasting What Households Will Pay
+
+Part 1 showed that the response to gas spikes is real, largest for industrial customers and concentrated in states that rely on gas. Households, however, are the customers who budget month to month for an electricity bill, so Part 2 turns to the national residential price and asks what households can expect to pay. It works with one national monthly series rather than 50 state responses. We originally planned to hold out the last 12 months as a test year, but a single year gives only one comparison between methods, and one unusual year can decide it. We therefore switched to a rolling forecast test, which repeats the comparison over many starting months, so Part 2 uses every month through August 2026.
+
+### Does the Residential Price Follow a Yearly Cycle?
+
+The two series have different rhythms (@fig-ts-eda). The classical decomposition splits the residential price into a trend that rises through 2009, eases through 2021 and climbs to new highs in 2025 and 2026, a seasonal part that explains $\approx$ `r f(100 * seas_share, 0)`% of the variation left after removing the trend, and a remainder with a standard deviation of $\approx$ `r f(rem_sd, 2)` cents that is mostly noise. It shows residential electricity highest in August, $\approx$ `r f(res_decomp$figure[8], 2)` cents above trend, and lowest in January ($\approx$ `r f(res_decomp$figure[1], 2)` cents), while gas peaks in January, about `r f(100 * (hh_decomp$figure[1] - 1), 0)`% above normal. X-11 confirms the same peaks and shows what a fixed pattern hides: the residential seasonal swing within a year shrinks from $\approx$ `r f(mean(x11_sw[c("2001", "2002", "2003")]), 2)` cents on average in 2001 to 2003 to $\approx$ `r f(mean(x11_sw[c("2023", "2024", "2025")]), 2)` cents in 2023 to 2025 (@fig-x11). Both ACFs decay slowly, and residential electricity peaks again every 12 months. The lag plots agree (@fig-lag): residential prices line up tightly with the month before and the same month a year earlier, but loosely with six months earlier, a yearly cycle, while Henry Hub lines up only with recent months, so it is persistent but not seasonal.
+
+In levels, ADF rejects a unit root for both series (p $\approx$ `r f(adf_res, 3)` and `r f(adf_hh, 3)`), but KPSS rejects stationarity for both (p $\leq$ 0.01), and the slow ACF decay agrees with KPSS. The ADF test here allows a trend and focuses on lag one, so it can miss the yearly pattern. We therefore difference once at lag 12 before modeling. No log transformation is needed. The first differences of the price and of its log look the same apart from scale, the standard deviation of monthly changes stays between $\approx$ `r f(min(sd_block), 2)` and $\approx$ `r f(max(sd_block), 2)` cents in every five year block, so the spread does not grow with the price, and the Box-Cox $\lambda$ is $\approx$ `r f(bc_lambda, 0)`, far from the value of 0 that would call for a log.
+
+::: {#fig-ts-eda layout-ncol=2}
+
+![Seasonal part of the classical decomposition](../slides/figures/seasonal.png){#fig-seasonal}
+
+![ACF of both series in levels](../slides/figures/acf.png){#fig-acf}
+
+Seasonality and autocorrelation of the residential and Henry Hub prices.
+:::
+
+### Which Model Fits Best?
+
+After the seasonal difference, the ACF of the regression residuals decays gradually while the PACF cuts off after lag 1, an AR(1) pattern, and the ACF has a single negative spike at lag 12, a seasonal MA(1) (@fig-acfpacf). The search over `r nrow(results)` SARIMA error models agrees (@tbl-models): every leading model has seasonal $(0,1,1)_{12}$ errors. The lowest AIC model, $(3,0,0)(0,1,1)_{12}$, has an AR term that is not significant (p $\approx$ `r f(m1_p["ar2"], 2)`), and the lowest BIC model is $(1,0,0)(0,1,1)_{12}$. We chose $(1,0,1)(0,1,1)_{12}$, second on both criteria, with every ARIMA term significant. `auto.arima()` selected a larger $(2,0,2)(1,1,1)_{12}$ model with worse AIC and BIC.
+
+```{r}
+#| label: tbl-models
+#| tbl-cap: "Leading SARIMA error models by AIC and BIC, all with one seasonal difference, fit to the regression residuals."
+top <- results %>%
+  mutate(model = paste0("(", p, ",", d, ",", q, ")(", P, ",", D, ",", Q, ")[12]")) %>%
+  arrange(AIC)
+keep <- unique(c(head(top$model, 3), head(top$model[order(top$BIC)], 3)))
+top %>%
+  filter(model %in% keep) %>%
+  transmute(`Error model` = model, AIC = f(AIC, 2), BIC = f(BIC, 2),
+            Note = case_when(model == top$model[1] ~ "Lowest AIC",
+                             model == top$model[which.min(top$BIC)] ~ "Lowest BIC",
+                             model == "(1,0,1)(0,1,1)[12]" ~ "Chosen",
+                             TRUE ~ "")) %>%
+  bind_rows(tibble(`Error model` = "auto.arima: (2,0,2)(1,1,1)[12]", AIC = f(aa_res$aic, 2), BIC = f(aa_res$bic, 2),
+                   Note = "Worse on both")) %>%
+  knitr::kable(format = "latex", booktabs = TRUE, linesep = "", align = "lrrl")
+```
+
+```{r}
+#| label: tbl-coef
+#| tbl-cap: "Final model coefficients: regression on Henry Hub six months earlier with SARIMA(1,0,1)(0,1,1)[12] errors."
+tibble(Term = c("AR(1)", "MA(1)", "Seasonal MA(1)", "Henry Hub, lag 6"),
+       Estimate = f(coef(fit), 4), `Std. error` = f(sqrt(diag(fit$var.coef)), 4),
+       t = f(coef_t, 2), `p value` = ifelse(coef_p < 0.001, "< 0.001", f(coef_p, 3))) %>%
+  knitr::kable(format = "latex", booktabs = TRUE, linesep = "", align = "lrrrr")
+```
+
+The final model's diagnostics show no remaining structure (@fig-diag). The residuals vary around zero with a steady spread, the residual ACF stays inside the bounds and the Ljung-Box test does not reject white noise (p $\approx$ `r f(lb_p, 2)` at lag 24), and the QQ plot follows the line (Shapiro-Wilk p $\approx$ `r f(sw_p, 2)`). The Henry Hub coefficient is positive but small and not significant (@tbl-coef): once the price's own persistence and season are modeled, gas adds little to the national residential price, which fits the H2 finding that the response is concentrated in high gas share states. The lowest AIC model also passes its diagnostics (@fig-diag-a), but it keeps a term that is not significant, so the simpler model is preferred.
+
+::: {#fig-diag layout-ncol=3}
+
+![](../slides/figures/diag_resid.png)
+
+![](../slides/figures/diag_acf.png)
+
+![](../slides/figures/diag_qq.png)
+
+Final model diagnostics: residuals over time, residual ACF and normal QQ plot.
+:::
+
+### Does the Model Beat the Benchmarks?
+
+Over `r n_origins` rolling forecast origins, the model has the lowest error of all methods (@tbl-cv, @fig-cv): MAE $\approx$ `r f(cv("Regression + SARIMA errors", "MAE"), 3)` cents against $\approx$ `r f(cv("Seasonal naive", "MAE"), 3)` for the best benchmark, seasonal naive. The gain is largest one month ahead, $\approx$ `r f(cv("Regression + SARIMA errors", "MAE_1_month"), 3)` cents of error against $\approx$ `r f(cv("Naive", "MAE_1_month"), 3)` for naive, and by 12 months ahead the methods are close. The same model without Henry Hub is almost as accurate (MAE $\approx$ `r f(cv("SARIMA errors only", "MAE"), 3)`), so nearly all of the forecasting skill comes from the price's own history.
+
+```{r}
+#| label: tbl-cv
+#| tbl-cap: "Rolling forecast test, December 2014 to July 2026: average error over all horizons and at one and 12 months ahead, in cents per kWh."
+cv_acc %>%
+  transmute(Method = ifelse(model == "Regression + SARIMA errors", "Our model", model),
+            MAE = f(MAE, 3), MSE = f(MSE, 3), `MAE, 1 month` = f(MAE_1_month, 3), `MAE, 12 months` = f(MAE_12_months, 3)) %>%
+  knitr::kable(format = "latex", booktabs = TRUE, linesep = "", align = "lrrrr")
+```
+
+![Average absolute forecast error by months ahead in the rolling test.](../slides/figures/cv_horizon.png){#fig-cv width=50%}
+
+### What Will Households Pay Next Year?
+
+The final forecast (@fig-forecast, @tbl-bill) leads with next month, where the model is most accurate: about `r f(fc_mean[1], 1)` cents per kWh in September 2026, or about \$`r f(bill(fc_mean[1]), 0)` for an average residential customer, with a 95% range of about \$`r f(bill(fc_lo[1]), 0)` to \$`r f(bill(fc_hi[1]), 0)`. Over September 2026 to August 2027 the forecast averages about `r f(mean(fc_mean[1:12]), 1)` cents, or \$`r f(bill(mean(fc_mean[1:12])), 0)` a month, slightly below the \$`r f(bill(mean(tail(y, 12))), 0)` of the past year, with the lowest bill in January. Uncertainty grows with the horizon: the 95% range widens from about $\pm$\$`r f(bill((fc_hi[1] - fc_lo[1]) / 2), 0)` next month to about $\pm$\$`r f(bill((fc_hi[12] - fc_lo[12]) / 2), 0)` a year out. This is a national average, and it assumes no new gas spike in the coming year.
+
+
+![US residential price with the 24 month forecast and 80% and 95% intervals, 2025 dollars.](../slides/figures/forecast.png){#fig-forecast width=60%}
+
+```{r}
+#| label: tbl-bill
+#| tbl-cap: "Forecast price and monthly bill for an average residential customer buying 899 kWh a month, 2025 dollars."
+tibble(Period = c("September 2026 (next month)", "January 2027 (winter low)", "August 2027 (12 months out)", "Average, Sep 2026 to Aug 2027"),
+       `Cents per kWh` = f(c(fc_mean[1], fc_mean[5], fc_mean[12], mean(fc_mean[1:12])), 2),
+       `Monthly bill` = paste0("$", f(bill(c(fc_mean[1], fc_mean[5], fc_mean[12], mean(fc_mean[1:12]))), 2)),
+       `95% range` = c(paste0("$", f(bill(fc_lo[c(1, 5, 12)]), 0), " to $", f(bill(fc_hi[c(1, 5, 12)]), 0)), "")) %>%
+  knitr::kable(format = "latex", booktabs = TRUE, linesep = "", align = "lrrr")
+```
+
+\FloatBarrier
+
+## Limitations
+
+The results come with several limits. All states share the same spike months, so the 50 state responses are not fully independent, and the p values in Part 1 are likely somewhat optimistic. The six month lag was set in advance and other lags were not examined. The gas share measure counts only power generated inside each state, which may explain exceptions such as New Hampshire and Hawaii, whose prices can follow fuel costs that the measure does not capture. Gas reliance has also grown over time, so a single average share for 2001 to 2025 understates how exposed some states are today. Finally, the forecast covers the national average price and is built from the price's own history, so it cannot anticipate a new gas spike or state differences.
+
+## Future Work
+
+Several extensions follow from these limits. The timing of the response could be estimated rather than fixed, by comparing several lags or by modeling gas and electricity prices jointly with multivariate time series models. Measuring gas reliance over recent years only, and counting power that states import from their neighbors, would give a sharper picture of current exposure and may explain states such as New Hampshire and Hawaii. Comparing states where every part of the bill is regulated with states that leave generation prices to the market would test whether the way prices are set changes how quickly gas spikes reach customers. Finally, forecasts for individual gas reliant states, and models that include other drivers of electricity prices, could show what households in the most exposed states can expect to pay, and why prices have risen recently even while gas was cheap.
+
+# Conclusions
+
+We set out to learn how natural gas price spikes relate to retail electricity prices, how that relationship differs across states and customers, and what households can expect to pay. Three findings stand out.
+
+First, electricity prices grow faster in the months after a gas price spike, for homes, businesses and industry alike. Industrial prices swing the most, in most states and whatever a state's reliance on gas. For households, the national average effect is modest.
+
+Second, that modest average hides a clear divide by where people live. In states that generate much of their power from natural gas, such as Texas, Louisiana, Florida and Massachusetts, residential prices six months after a gas spike were about `r f(gv("high", "spike"), 1)`% higher than a year earlier, against about `r f(gv("high", "other"), 1)`% after ordinary months. In states that make little power from gas, prices did not rise faster at all. The more a state relies on gas, the more its households are exposed to the next gas shock.
+
+Third, looking ahead, the average residential customer in the United States should expect to pay close to today's level over the next year, about \$`r f(bill(mean(fc_mean[1:12])), 0)` a month, with lower bills in winter. That is a national average, and households in gas reliant states carry extra risk if gas prices spike again.
+
+These findings matter for budgeting and for policy. A household in a gas reliant state can treat a sharp rise in natural gas prices as an early warning of higher electricity bills in the months that follow, and plan for it, which matters most for the low income households that already spend a large share of their income on energy. Regulators and utilities in those states can weigh this exposure when they plan their mix of power plants and decide how quickly fuel costs should reach customers. Businesses and industrial customers, whose prices respond most, can build the same warning into their cost planning.
+
+These results show that gas spikes and faster electricity price growth go together, especially in gas reliant states, not that the spikes alone cause every increase. Prices have also risen recently while gas was cheap, so gas is one important driver among several.
+
+# References
+
+::: {#refs}
+:::
+
+\newpage
+
+# Appendix {.unnumbered}
+
+The appendix collects supporting output that the main text refers to. Appendix A describes the full analysis files, which show every step of the project with its code and output. Appendix B covers the hypothesis tests, and Appendix C covers the time series analysis.
+
+## Appendix A: Full Analysis Files {.unnumbered}
+
+The full analysis is in a shared project folder, linked in the References [@projectFiles]. It holds two files that open in any web browser:
+
+- `gas_electricity_project.html`, the complete report, with the R code and output of every step: the data download, cleaning and inflation adjustment, the exploratory analysis, each hypothesis test with its assumption checks, and the full time series analysis, including every candidate model, the `sarima()` output for both leading models and the rolling forecast test.
+- `slide_figures.html`, the code behind the figures in this paper and in the presentation, built from the same analysis.
+
+
+
+\Needspace{0.45\textheight}
+## Appendix B: Hypothesis Test Details {.unnumbered}
+
+\Needspace{0.45\textheight}
+### B.1 Normality Checks for H1 {.unnumbered}
+
+The paired t test needs the 50 state differences in each sector to be roughly normal. @fig-h1-qq shows the QQ plots behind the Shapiro-Wilk results in @tbl-h1, which decide whether the paired t test or the Wilcoxon signed rank test is the main test for each sector.
+
+```{r}
+#| label: fig-h1-qq
+#| fig-pos: "H"
+#| fig-cap: "Normal QQ plots of the 50 state differences, growth after spike months minus growth after other months, by sector (H1)."
+#| fig-width: 7.5
+#| fig-height: 2.7
+#| out-width: 92%
+# Normal QQ plots of the state differences, as in the report
+par(mfrow = c(1, 3), mar = c(4, 4, 2, 1))
+for (s in c("RES", "COM", "IND")) {
+  d <- state_resp[[paste0("spike_", s)]] - state_resp[[paste0("other_", s)]]
+  qqnorm(d, main = c(RES = "Residential", COM = "Commercial", IND = "Industrial")[[s]], cex = 0.7)
+  qqline(d)
+}
+```
+
+\FloatBarrier
+
+\Needspace{0.45\textheight}
+### B.2 Pairwise Comparisons for H2 {.unnumbered}
+
+Dunn's test with the Holm adjustment is the follow up to the Kruskal-Wallis test, and Tukey's HSD is the follow up to the ANOVA check. Both find that the high gas share group differs from the low and middle groups, while the low and middle groups do not differ (@tbl-h2-pairs).
+
+```{r}
+#| label: tbl-h2-pairs
+#| tbl-cap: "Pairwise comparisons of the mean residential response between gas share groups (H2). The difference is the first group minus the second, in percentage points."
+tk <- TukeyHSD(h2_fit)$gas_group
+pair_rows <- c("middle-low", "high-low", "high-middle")
+pair_groups <- list(c("low", "middle"), c("low", "high"), c("middle", "high"))
+fmt_p <- function(p) ifelse(p < 0.001, "< 0.001", f(p, 3))
+tibble(Comparison = c("Middle vs low", "High vs low", "High vs middle"),
+       `Difference (pp)` = f(tk[pair_rows, "diff"], 3),
+       `Dunn p (Holm)` = fmt_p(sapply(pair_groups, function(x) dunn_p(x[1], x[2]))),
+       `Tukey p` = fmt_p(tk[pair_rows, "p adj"])) %>%
+  knitr::kable(format = "latex", booktabs = TRUE, linesep = "", align = "lrrr")
+```
+
+\FloatBarrier
+
+\Needspace{0.45\textheight}
+### B.3 Most Responsive Sector Counts for H3 {.unnumbered}
+
+@tbl-h3-counts gives the counts behind H3 with the counts expected if the most responsive sector did not depend on gas share. `r sum(h3_expected < 5)` of the 9 expected counts are below 5, which is why Fisher's exact test replaces the chi-square approximation. @fig-h3 shows the same counts as a chart.
+
+```{r}
+#| label: tbl-h3-counts
+#| tbl-cap: "States by gas share group and most responsive sector (H3): observed count, with the count expected under independence in parentheses."
+cnt <- matrix(paste0(h3_tab, " (", f(h3_expected, 2), ")"), nrow = nrow(h3_tab))
+colnames(cnt) <- c(RES = "Residential", COM = "Commercial", IND = "Industrial")[colnames(h3_tab)]
+tibble(`Gas share group` = c(low = "Low", middle = "Middle", high = "High")[rownames(h3_tab)]) %>%
+  bind_cols(as_tibble(cnt)) %>%
+  knitr::kable(format = "latex", booktabs = TRUE, linesep = "", align = "lrrr")
+```
+
+![Number of states whose largest response is in each sector, by gas share group (H3).](../slides/figures/h3_bar.png){#fig-h3 width=42% fig-pos="H"}
+
+\FloatBarrier
+
+\newpage
+
+## Appendix C: Time Series Details {.unnumbered}
+
+### C.1 Classical and X-11 Decomposition {.unnumbered}
+
+The classical decomposition summarized in the results splits each series into a trend, a seasonal pattern that repeats identically every year, and a remainder (@fig-classical). X-11 lets the seasonal pattern change from year to year (@fig-x11). It picked an additive form for the residential price and a multiplicative form for Henry Hub, and it shows the residential seasonal swing shrinking over time.
+
+::: {#fig-classical layout-ncol=2 fig-pos="H"}
+
+![Residential](../slides/figures/bk_decomp_res.png)
+
+![Henry Hub](../slides/figures/bk_decomp_hh.png)
+
+Classical decomposition of both series.
+:::
+
+::: {#fig-x11 layout-ncol=2 fig-pos="H"}
+
+![Residential, additive](../slides/figures/bk_x11_res.png)
+
+![Henry Hub, multiplicative](../slides/figures/bk_x11_hh.png)
+
+X-11 decomposition of both series.
+:::
+
+\FloatBarrier
+
+\Needspace{0.45\textheight}
+### C.2 Differenced Series Before and After a Log {.unnumbered}
+
+@fig-logcheck compares the monthly changes in the residential price with the monthly changes in its log. The two look the same apart from the scale, and the spread does not grow with the price level, so no log transformation is used.
+
+```{r}
+#| label: fig-logcheck
+#| fig-pos: "H"
+#| fig-cap: "First differences of the residential price (top) and of its log (bottom)."
+#| fig-width: 7.5
+#| fig-height: 3.6
+#| out-width: 80%
+# First differences before and after a log, as in the report
+autoplot(cbind("Differenced price" = diff_raw, "Differenced log price" = diff_log), facets = TRUE) +
+  labs(x = "Year", y = "") +
+  theme_minimal(base_size = 10)
+```
+
+\FloatBarrier
+
+\Needspace{0.45\textheight}
+### C.3 Lag Plots {.unnumbered}
+
+![Lag plots at 1, 6 and 12 months for both series.](../slides/figures/bk_lag.png){#fig-lag width=70% fig-pos="H"}
+
+\FloatBarrier
+
+\Needspace{0.45\textheight}
+### C.4 ACF and PACF After Differencing {.unnumbered}
+
+![ACF and PACF of the regression residuals after one seasonal difference, used to choose the model orders.](../slides/figures/bk_acf_pacf.png){#fig-acfpacf width=68% fig-pos="H"}
+
+\FloatBarrier
+
+\Needspace{0.45\textheight}
+### C.5 Diagnostics for the Lowest AIC Model {.unnumbered}
+
+The lowest AIC model, with SARIMA$(3,0,0)(0,1,1)_{12}$ errors, also fits well (@fig-diag-a). Its residuals vary around zero with a steady spread, the residual ACF stays inside the bounds (Ljung-Box p $\approx$ `r f(lb_a, 2)` at lag 24) and the QQ plot follows the line (Shapiro-Wilk p $\approx$ `r f(sw_a, 2)`). Its t table shows that ar2 is not significant (p $\approx$ `r f(m1_p["ar2"], 2)`), so the simpler chosen model is preferred.
+
+::: {#fig-diag-a layout-ncol=3 fig-pos="H"}
+
+![](../slides/figures/bk_a_resid.png)
+
+![](../slides/figures/bk_a_acf.png)
+
+![](../slides/figures/bk_a_qq.png)
+
+Diagnostics for regression with SARIMA(3,0,0)(0,1,1)[12] errors: residuals over time, residual ACF and normal QQ plot.
+:::
+
+\FloatBarrier
+
+\Needspace{0.45\textheight}
+### C.6 Model and Benchmark Forecasts {.unnumbered}
+
+@fig-bench shows the 24 month forecasts of the final model and the four benchmark methods from the last observed month. The rolling forecast test in @tbl-cv compares their accuracy.
+
+```{r}
+#| label: fig-bench
+#| fig-pos: "H"
+#| fig-cap: "Forecasts of the residential price from the final model and the four benchmark methods, 2025 dollars."
+#| fig-width: 7.5
+#| fig-height: 3.6
+#| out-width: 80%
+# Model and benchmark forecasts, as in the report
+bench <- list(
+  "Mean" = meanf(y, h = 24)$mean,
+  "Naive" = naive(y, h = 24)$mean,
+  "Seasonal naive" = snaive(y, h = 24)$mean,
+  "Drift" = rwf(y, h = 24, drift = TRUE)$mean)
+p <- autoplot(window(y, start = c(2018, 1)), series = "Actual") +
+  autolayer(fcast$mean, series = "Our model", linewidth = 1)
+for (n in names(bench)) p <- p + autolayer(bench[[n]], series = n)
+p + labs(x = "Year", y = "Cents per kWh, 2025 dollars", color = "") +
+  theme_minimal(base_size = 10)
+```
+
+\FloatBarrier
